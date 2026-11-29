@@ -7,9 +7,10 @@ Dépose dans le dossier Drive des bons (MobUDrive_Bons, clé
 sous ce nom (le précédent est mis à la corbeille Drive, donc restaurable) :
 
   - contrôle de stocks : export du matin (j.xlsx) ;
-  - routine du soir (Générer Ventes) : stock du matin du jour dont la
-    colonne « Stock UC » est diminuée des ventes du jour (≈ stock du
-    lendemain matin), même format que l'export.
+  - routine du soir (Générer Ventes) : stock J1 (j1.xlsx du dossier
+    Contrôle de Stocks, DRIVE_CONTROLE_FOLDER_ID) dont la colonne
+    « Stock UC » est diminuée des ventes du jour, même format que
+    l'export.
 
 Seuls les gencods rangés dans un classeur autre que DÉLOTAGE, LGV,
 PRODUIT À ENLEVER et STOCK MAGASIN sont conservés (lignes sans classeur
@@ -129,14 +130,12 @@ def publier(chemin_local, dossier=None):
     return True
 
 
-def publier_soir(jour, ventes):
-    """Routine du soir : stock du matin archivé de `jour` moins les ventes du jour."""
-    nom_matin = cs.nom_archive_stock(jour, "matin")
+def publier_soir(ventes):
+    """Routine du soir : stock J1 (dossier Contrôle de Stocks) moins les ventes du jour."""
     os.makedirs(cs.WORK_DIR, exist_ok=True)
-    chemin = cs.telecharger_fichier_archive(
-        "stocks", nom_matin, os.path.join(cs.WORK_DIR, nom_matin),
-        root_id=cs.DRIVE_CONFIG_FOLDER_ID)
+    chemin = cs.telecharger_fichier_controle(
+        "j1.xlsx", dest=os.path.join(cs.WORK_DIR, "j1_mobudrive.xlsx"))
     if not chemin:
-        raise FileNotFoundError(f"Archives/stocks/{nom_matin} introuvable sur Drive.")
+        raise FileNotFoundError("j1.xlsx introuvable dans le dossier Contrôle de Stocks.")
     sortie = ecrire_stock_soir(chemin, ventes, os.path.join(cs.WORK_DIR, "stock_soir_mobudrive.xlsx"))
     return publier(sortie)
