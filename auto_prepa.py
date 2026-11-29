@@ -56,6 +56,9 @@ GMAIL_LABEL_NOM      = ""
 DRIVE_CONFIG_FOLDER_ID = os.environ.get("DRIVE_CONFIG_FOLDER_ID", "")
 
 DRIVE_BONS_FOLDER_ID = ""
+# Copie des bon_prepa_NUMERO.txt pour consultation sur PC (facultatif, cle
+# "drive_pc_bons_folder_id" absente de config.json tant que non configure).
+DRIVE_PC_BONS_FOLDER_ID = ""
 DRIVE_BDC_FOLDER_ID  = ""
 EMAIL_ANTICIPATION   = ""
 EMAIL_ANTICIPATION_2 = ""
@@ -634,21 +637,23 @@ def download_pdf(drive_svc, file_id, dest_path):
         f.write(buf.getvalue())
 
 
-def upload_bon(drive_svc, local_path):
-    """Depose un fichier dans DRIVE_BONS_FOLDER_ID, ecrase s'il existe deja."""
-    if not DRIVE_BONS_FOLDER_ID:
+def upload_bon(drive_svc, local_path, folder_id=None):
+    """Depose un fichier dans folder_id (DRIVE_BONS_FOLDER_ID par defaut),
+    ecrase s'il existe deja."""
+    folder_id = folder_id or DRIVE_BONS_FOLDER_ID
+    if not folder_id:
         return False
     filename = os.path.basename(local_path)
 
     try:
-        drive_svc.files().get(fileId=DRIVE_BONS_FOLDER_ID, fields="id").execute()
+        drive_svc.files().get(fileId=folder_id, fields="id").execute()
     except Exception as e:
-        print(f"    Dossier Drive inaccessible (ID={DRIVE_BONS_FOLDER_ID}) : {e}")
+        print(f"    Dossier Drive inaccessible (ID={folder_id}) : {e}")
         return False
 
     try:
         res = drive_svc.files().list(
-            q=f"name='{filename}' and '{DRIVE_BONS_FOLDER_ID}' in parents and trashed=false",
+            q=f"name='{filename}' and '{folder_id}' in parents and trashed=false",
             fields="files(id)",
         ).execute()
         existing = res.get("files", [])
@@ -665,7 +670,7 @@ def upload_bon(drive_svc, local_path):
             ).execute()
         else:
             drive_svc.files().create(
-                body={"name": filename, "parents": [DRIVE_BONS_FOLDER_ID]},
+                body={"name": filename, "parents": [folder_id]},
                 media_body=media,
                 fields="id",
             ).execute()
@@ -1159,11 +1164,18 @@ def _supprimer_bdc_drive(drive_svc, numero):
         print(f"    Suppression Drive BDC {nom} echouee : {e}")
 
 def _supprimer_bons_drive(drive_svc, numero):
-    """Supprime bon_prepa_ et bon_anticipation_ d'un numero donne dans DRIVE_BONS_FOLDER_ID."""
-    for nom_fichier in [f"bon_prepa_{numero}.txt", f"bon_anticipation_{numero}.txt"]:
+    """Supprime bon_prepa_ et bon_anticipation_ d'un numero donne dans
+    DRIVE_BONS_FOLDER_ID, et la copie de bon_prepa_ dans DRIVE_PC_BONS_FOLDER_ID."""
+    for nom_fichier, folder_id in [
+        (f"bon_prepa_{numero}.txt", DRIVE_BONS_FOLDER_ID),
+        (f"bon_anticipation_{numero}.txt", DRIVE_BONS_FOLDER_ID),
+        (f"bon_prepa_{numero}.txt", DRIVE_PC_BONS_FOLDER_ID),
+    ]:
+        if not folder_id:
+            continue
         try:
             res = drive_svc.files().list(
-                q=f"name='{nom_fichier}' and '{DRIVE_BONS_FOLDER_ID}' in parents and trashed=false",
+                q=f"name='{nom_fichier}' and '{folder_id}' in parents and trashed=false",
                 fields="files(id)",
             ).execute()
             for f in res.get("files", []):
@@ -2516,7 +2528,7 @@ def main():
 
 def _charger_config(drive_svc):
     """Charge config.json depuis DRIVE_CONFIG_FOLDER_ID et initialise les globals."""
-    global DRIVE_BONS_FOLDER_ID, DRIVE_BDC_FOLDER_ID, EMAIL_ANTICIPATION, EMAIL_ANTICIPATION_2, LIVRAISON_SPREADSHEET_ID
+    global DRIVE_BONS_FOLDER_ID, DRIVE_PC_BONS_FOLDER_ID, DRIVE_BDC_FOLDER_ID, EMAIL_ANTICIPATION, EMAIL_ANTICIPATION_2, LIVRAISON_SPREADSHEET_ID
     global AVOIR_SPREADSHEET_ID
     if not DRIVE_CONFIG_FOLDER_ID:
         print("ERREUR : secret DRIVE_CONFIG_FOLDER_ID manquant.")
@@ -2537,6 +2549,7 @@ def _charger_config(drive_svc):
             _, done = dl.next_chunk()
         cfg = confidentiel.masquer_config(json.loads(buf.getvalue().decode()))
         DRIVE_BONS_FOLDER_ID = cfg["drive_bons_folder_id"]
+        DRIVE_PC_BONS_FOLDER_ID = str(cfg.get("drive_pc_bons_folder_id", "") or "").strip()
         DRIVE_BDC_FOLDER_ID  = cfg["drive_bdc_folder_id"]
         EMAIL_ANTICIPATION   = cfg.get("email_destinataire", "")
         EMAIL_ANTICIPATION_2 = cfg.get("email_destinataire_2", "")
@@ -2844,6 +2857,8 @@ def _traiter_commande_pdf(drive_svc, gmail_svc, sheets_svc, pdf, dossier_jj_mm, 
                     "depot du bon sur Drive echoue",
                     f"{nom_bon_prepa} a bien ete genere mais son upload dans le dossier "
                     f"des bons a echoue.")
+            if fpath == bon_prepa_path and DRIVE_PC_BONS_FOLDER_ID:
+                upload_bon(drive_svc, fpath, DRIVE_PC_BONS_FOLDER_ID)
 
     moteur_ombre.executer(drive_svc, _get_or_create_subfolder, order_num,
                           ombre, ombre_c, r.stdout, duree_moteur)
