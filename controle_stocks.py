@@ -162,6 +162,15 @@ def lire_stock(chemin, classeur_requis=True):
     classeurs = {}
     idx_gencod = idx_stock = idx_libelle = idx_classeur = None
 
+    # L'en-tête n'est pas forcément en 1re ligne (fichier trié à la main dans
+    # Excel : il peut se retrouver en bas) : on le cherche d'abord partout,
+    # puis on lit toutes les autres lignes.
+    rows = list(rows)
+    num_entete = next((n for n, r in enumerate(rows)
+                       if 'gencod' in [c.strip().lower() for c in r]), None)
+    if num_entete is not None:
+        rows = [rows[num_entete]] + rows[:num_entete] + rows[num_entete + 1:]
+
     for row in rows:
         if idx_gencod is None:
             row_norm = [c.strip().lower() for c in row]

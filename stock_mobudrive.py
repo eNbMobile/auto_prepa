@@ -50,7 +50,14 @@ def ecrire_stock(chemin_src, chemin_sortie, ventes=None):
     ws = wb.worksheets[0]
     idx_g = idx_s = idx_c = None
     a_supprimer = []
-    for num, row in enumerate(ws.iter_rows(), start=1):
+    # L'en-tête n'est pas forcément en 1re ligne (fichier trié à la main) :
+    # on le traite d'abord, puis toutes les autres lignes.
+    lignes = list(enumerate(ws.iter_rows(), start=1))
+    num_entete = next((n for n, r in lignes
+                       if 'gencod' in [str(c.value or "").strip().lower() for c in r]), None)
+    if num_entete is not None:
+        lignes = ([lignes[num_entete - 1]] + lignes[:num_entete - 1] + lignes[num_entete:])
+    for num, row in lignes:
         if idx_g is None:
             noms = [str(c.value or "").strip().lower() for c in row]
             if 'gencod' in noms:
