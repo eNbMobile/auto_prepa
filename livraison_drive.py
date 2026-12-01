@@ -416,7 +416,6 @@ def _inscrire_commande(sheets_svc, spreadsheet_id, cible, nom, prenom, numero_co
     ).execute()
     print(f"    LIVRAISON DRIVE 2026 / {onglet} L{ligne} : {numero_commande or ''} | "
           f"{cible.strftime('%d/%m')}"
-          + (f" | {montant} €" if montant is not None else "")
           + (f" | {km} km" if km is not None else " | km non trouve"))
     _etendre_plages(sheets_svc, spreadsheet_id, onglet, ligne)
     return ligne
@@ -445,7 +444,6 @@ def _inscrire_en_attente(sheets_svc, spreadsheet_id, cible, nom, prenom, numero_
     ).execute()
     print(f"    LIVRAISON DRIVE 2026 / {ONGLET_EN_ATTENTE} L{ligne} : "
           f"{cible.strftime('%d/%m')} | {numero_commande or ''}"
-          + (f" | {montant} €" if montant is not None else "")
           + (f" | {km} km" if km is not None else " | km non trouve"))
 
 
