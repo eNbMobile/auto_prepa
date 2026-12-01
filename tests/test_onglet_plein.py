@@ -119,7 +119,7 @@ class TestOngletPlein(unittest.TestCase):
         self.assertEqual(len(requetes), 3)
         self.assertEqual(requetes[2]["copyPaste"]["pasteType"], "PASTE_FORMULA")
         self.assertEqual(requetes[2]["copyPaste"]["source"]["startColumnIndex"], 5)
-        self.assertEqual(sheets.spreadsheets().values().updates[0][0], "'SEPTEMBRE'!A135:E135")
+        self.assertEqual(sheets.spreadsheets().values().updates[0][0], "'SEPTEMBRE'!A135:F135")
 
     def test_onglet_en_attente_plein_ajoute_une_ligne(self):
         classeur = {"EN ATTENTE": [["Nom", "Prénom", "Jour", "N° commande", "km"],
@@ -133,7 +133,7 @@ class TestOngletPlein(unittest.TestCase):
         requetes = sheets.spreadsheets().batch_updates[0]
         self.assertEqual(requetes[0]["appendDimension"]["length"], 1)
         self.assertEqual([list(r)[0] for r in requetes], ["appendDimension", "copyPaste"])
-        self.assertEqual(sheets.spreadsheets().values().updates[0][0], "'EN ATTENTE'!A3:E3")
+        self.assertEqual(sheets.spreadsheets().values().updates[0][0], "'EN ATTENTE'!A3:F3")
 
     def test_onglet_avec_de_la_place_n_est_pas_agrandi(self):
         classeur = {"SEPTEMBRE": _mois_plein(100)}
@@ -143,7 +143,7 @@ class TestOngletPlein(unittest.TestCase):
                               "PAUMIER", "MARILYNE", "55542291", "6,36")
 
         self.assertEqual(sheets.spreadsheets().batch_updates, [])
-        self.assertEqual(sheets.spreadsheets().values().updates[0][0], "'SEPTEMBRE'!A101:E101")
+        self.assertEqual(sheets.spreadsheets().values().updates[0][0], "'SEPTEMBRE'!A101:F101")
 
 
 def _feuille_facture(fin):
