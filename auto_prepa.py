@@ -2913,6 +2913,7 @@ def _traiter_commande_pdf(drive_svc, gmail_svc, sheets_svc, pdf, dossier_jj_mm, 
             shopopop_connecte = True
         km_manquant = livraison_drive.traiter_commande_livraison(
             sheets_svc, LIVRAISON_SPREADSHEET_ID, nom, prenom, date_cde, numero_commande=order_num,
+            montant=float(montant_pdf) if montant_pdf else None,
             shopopop_token=shopopop_token, shopopop_drive_id=shopopop_drive_id)
         # Ouvre le compte a rebours : la commande sera signalee par email si
         # Shopopop ne fournit toujours pas la distance dans les minutes qui

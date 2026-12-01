@@ -74,7 +74,7 @@ class _FakeSpreadsheets:
         for r in body["requests"]:
             if "duplicateSheet" in r:
                 titre = r["duplicateSheet"]["newSheetName"]
-                self.classeur[titre] = [["N° cde", "Date", "Nom", "Prénom", "Distance", "Frais"]]
+                self.classeur[titre] = [["N° cde", "Date", "Nom", "Prénom", "Montant", "Distance", "Frais"]]
                 reponses.append({"duplicateSheet": {"properties": {"sheetId": 999, "title": titre}}})
             elif "addSheet" in r:
                 self.classeur[r["addSheet"]["properties"]["title"]] = [[]]
@@ -93,8 +93,8 @@ class _FakeSheets:
 
 
 def _septembre():
-    return [["N° cde", "Date", "Nom", "Prénom", "Distance", "Frais"],
-            ["55621211", "30/09", "VILLEPASTOUR", "MAÉVA", "1,81"]]
+    return [["N° cde", "Date", "Nom", "Prénom", "Montant", "Distance", "Frais"],
+            ["55621211", "30/09", "VILLEPASTOUR", "MAÉVA", "", "1,81"]]
 
 
 class TestCreationOngletMois(unittest.TestCase):
@@ -102,20 +102,20 @@ class TestCreationOngletMois(unittest.TestCase):
         sheets = _FakeSheets({"AOÛT": [[]], "SEPTEMBRE": _septembre(), "EN ATTENTE": [[]]})
 
         ligne = ld._inscrire_commande(sheets, SPREADSHEET_ID, date(2026, 10, 3),
-                                      "ROBERT", "NADINE", "55792220", "4,7")
+                                      "ROBERT", "NADINE", "55792220", None, "4,7")
 
         s = sheets.spreadsheets()
         dup = next(r["duplicateSheet"] for r in s.requetes if "duplicateSheet" in r)
         self.assertEqual(dup, {"sourceSheetId": 101, "insertSheetIndex": 2,
                                "newSheetName": "OCTOBRE"})
-        # Donnees A:E de la copie effacees, surlignage compris.
-        self.assertIn("'OCTOBRE'!A2:E1000", s.values().clears)
+        # Donnees A:F de la copie effacees, surlignage compris.
+        self.assertIn("'OCTOBRE'!A2:F1000", s.values().clears)
         fond = next(r["repeatCell"] for r in s.requetes if "repeatCell" in r)
         self.assertEqual(fond["range"]["sheetId"], 999)
-        self.assertEqual(fond["range"]["endColumnIndex"], 5)
+        self.assertEqual(fond["range"]["endColumnIndex"], 6)
         self.assertEqual(ligne, 2)
         self.assertEqual(s.values().updates[-1],
-                         ("'OCTOBRE'!A2:E2", [["55792220", "03/10", "ROBERT", "NADINE", "4,7"]]))
+                         ("'OCTOBRE'!A2:F2", [["55792220", "03/10", "ROBERT", "NADINE", "", "4,7"]]))
 
     def test_sans_mois_precedent_onglet_vierge(self):
         sheets = _FakeSheets({"EN ATTENTE": [[]]})
@@ -123,7 +123,7 @@ class TestCreationOngletMois(unittest.TestCase):
                               "ROBERT", "NADINE", "55792220", None)
         s = sheets.spreadsheets()
         self.assertTrue(any("addSheet" in r for r in s.requetes))
-        self.assertEqual(s.values().updates[0][0], "'OCTOBRE'!A1:F1")
+        self.assertEqual(s.values().updates[0][0], "'OCTOBRE'!A1:G1")
 
     def test_onglet_existant_pas_recree(self):
         sheets = _FakeSheets({"SEPTEMBRE": _septembre(), "OCTOBRE": [["N° cde"]]})
@@ -134,9 +134,9 @@ class TestCreationOngletMois(unittest.TestCase):
 
 class TestEnAttenteNonPerdue(unittest.TestCase):
     def test_commande_non_promue_reste_en_attente(self):
-        classeur = {"EN ATTENTE": [["Nom", "Prénom", "Jour", "N° commande", "km"],
-                                   ["DUPONT", "JEAN", "02/10", "55700000", "3"],
-                                   ["MARTIN", "LUCIE", "06/10", "55700001", ""]]}
+        classeur = {"EN ATTENTE": [["Nom", "Prénom", "Jour", "N° commande", "Montant", "km"],
+                                   ["DUPONT", "JEAN", "02/10", "55700000", "", "3"],
+                                   ["MARTIN", "LUCIE", "06/10", "55700001", "", ""]]}
         sheets = _FakeSheets(classeur)
         with mock.patch.object(ld, "_inscrire_commande", return_value=False):
             ld.traiter_en_attente(sheets, SPREADSHEET_ID,

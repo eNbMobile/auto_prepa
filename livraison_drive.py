@@ -2,9 +2,11 @@
 """
 Enregistrement des commandes en LIVRAISON dans le classeur Google Sheets
 "LIVRAISON DRIVE 2026" : un onglet par mois (N° cde, Date, Nom, Prénom,
-Distance, Frais — Frais est une formule du classeur, jamais écrite par ce
-script) plus un onglet "EN ATTENTE" (Nom, Prénom, Jour, N° commande, km)
-pour les commandes trop en avance pour être renseignées tout de suite.
+Montant, Distance, Frais — Frais est une formule du classeur, jamais écrite
+par ce script) plus un onglet "EN ATTENTE" (Nom, Prénom, Jour, N° commande,
+Montant, km) pour les commandes trop en avance pour être renseignées tout de
+suite. Montant est le montant de la commande (extrait du PDF par
+auto_prepa.py), jamais recalculé ici.
 
 Règle (demande utilisateur) :
 - commande du jour même                    -> renseignée directement (onglet
@@ -218,9 +220,9 @@ def _creer_onglet_en_attente(sheets_svc, spreadsheet_id):
         body={"requests": [{"addSheet": {"properties": {"title": ONGLET_EN_ATTENTE}}}]},
     ).execute()
     sheets_svc.spreadsheets().values().update(
-        spreadsheetId=spreadsheet_id, range=f"'{ONGLET_EN_ATTENTE}'!A1:E1",
+        spreadsheetId=spreadsheet_id, range=f"'{ONGLET_EN_ATTENTE}'!A1:F1",
         valueInputOption="USER_ENTERED",
-        body={"values": [["Nom", "Prénom", "Jour", "N° commande", "km"]]},
+        body={"values": [["Nom", "Prénom", "Jour", "N° commande", "Montant", "km"]]},
     ).execute()
     print(f"    Onglet '{ONGLET_EN_ATTENTE}' créé dans LIVRAISON DRIVE 2026.")
     return ONGLET_EN_ATTENTE
@@ -232,8 +234,8 @@ def _creer_onglet_mois(sheets_svc, spreadsheet_id, cible):
     perdue sur "onglet introuvable", et les commandes EN ATTENTE promues a
     15h aussi). L'onglet est une copie du mois precedent le plus recent
     (en-tete, formule Frais, encadre de facture), place juste apres lui,
-    dont les donnees des colonnes A:E (N° cde, Date, Nom, Prenom, Distance)
-    et leur surlignage (vert livree, orange km) sont effaces. Sans mois
+    dont les donnees des colonnes A:F (N° cde, Date, Nom, Prenom, Montant,
+    Distance) et leur surlignage (vert livree, orange km) sont effaces. Sans mois
     precedent, un onglet vierge avec le seul en-tete est cree.
     Retourne le titre de l'onglet cree."""
     mois = MOIS_FR[cible.month - 1]
@@ -254,9 +256,9 @@ def _creer_onglet_mois(sheets_svc, spreadsheet_id, cible):
             body={"requests": [{"addSheet": {"properties": {"title": mois}}}]},
         ).execute()
         sheets_svc.spreadsheets().values().update(
-            spreadsheetId=spreadsheet_id, range=f"'{mois}'!A1:F1",
+            spreadsheetId=spreadsheet_id, range=f"'{mois}'!A1:G1",
             valueInputOption="USER_ENTERED",
-            body={"values": [["N° cde", "Date", "Nom", "Prénom", "Distance", "Frais"]]},
+            body={"values": [["N° cde", "Date", "Nom", "Prénom", "Montant", "Distance", "Frais"]]},
         ).execute()
         print(f"    Onglet '{mois}' cree (vierge) dans LIVRAISON DRIVE 2026.")
         return mois
@@ -272,12 +274,12 @@ def _creer_onglet_mois(sheets_svc, spreadsheet_id, cible):
     nouveau_id = rep["replies"][0]["duplicateSheet"]["properties"]["sheetId"]
     nb_lignes = source.get("gridProperties", {}).get("rowCount") or (1 + _MAX_LIGNES)
     sheets_svc.spreadsheets().values().clear(
-        spreadsheetId=spreadsheet_id, range=f"'{mois}'!A2:E{nb_lignes}", body={}).execute()
+        spreadsheetId=spreadsheet_id, range=f"'{mois}'!A2:F{nb_lignes}", body={}).execute()
     sheets_svc.spreadsheets().batchUpdate(
         spreadsheetId=spreadsheet_id,
         body={"requests": [{"repeatCell": {
             "range": {"sheetId": nouveau_id, "startRowIndex": 1, "endRowIndex": nb_lignes,
-                      "startColumnIndex": 0, "endColumnIndex": 5},
+                      "startColumnIndex": 0, "endColumnIndex": 6},
             "cell": {"userEnteredFormat": {}},
             "fields": "userEnteredFormat.backgroundColor",
         }}]},
@@ -389,11 +391,13 @@ def _etendre_plages(sheets_svc, spreadsheet_id, titre_onglet, ligne):
           f"jusqu'a la ligne {ligne} ({', '.join(d['range'].split('!')[1] for d in maj)}).")
 
 
-def _inscrire_commande(sheets_svc, spreadsheet_id, cible, nom, prenom, numero_commande=None, km=None):
-    """Renseigne (N° cde, Date, Nom, Prénom, Distance) sur la premiere ligne
-    libre de l'onglet du mois de `cible` (colonne C = nom, sert de reference
-    pour trouver la ligne libre). `km` (distance magasin -> client, recuperee
-    sur Shopopop) est laisse vide si absent/introuvable, a completer a la
+def _inscrire_commande(sheets_svc, spreadsheet_id, cible, nom, prenom, numero_commande=None,
+                       montant=None, km=None):
+    """Renseigne (N° cde, Date, Nom, Prénom, Montant, Distance) sur la premiere
+    ligne libre de l'onglet du mois de `cible` (colonne C = nom, sert de
+    reference pour trouver la ligne libre). `montant` (montant de la commande,
+    extrait du PDF) et `km` (distance magasin -> client, recuperee sur
+    Shopopop) sont laisses vides si absents/introuvables, a completer a la
     main. La colonne Frais n'est jamais ecrite ici : c'est une formule du
     classeur. L'onglet du mois est cree s'il n'existe pas encore (cf.
     _creer_onglet_mois). Retourne le numero de la ligne ecrite."""
@@ -404,38 +408,44 @@ def _inscrire_commande(sheets_svc, spreadsheet_id, cible, nom, prenom, numero_co
     ligne = _premiere_ligne_libre(sheets_svc, spreadsheet_id, onglet, "C")
     _assurer_ligne(sheets_svc, spreadsheet_id, onglet, ligne)
     sheets_svc.spreadsheets().values().update(
-        spreadsheetId=spreadsheet_id, range=f"'{onglet}'!A{ligne}:E{ligne}",
+        spreadsheetId=spreadsheet_id, range=f"'{onglet}'!A{ligne}:F{ligne}",
         valueInputOption="USER_ENTERED",
         body={"values": [[numero_commande or "", cible.strftime("%d/%m"), nom, prenom,
+                           montant if montant is not None else "",
                            km if km is not None else ""]]},
     ).execute()
     print(f"    LIVRAISON DRIVE 2026 / {onglet} L{ligne} : {numero_commande or ''} | "
           f"{cible.strftime('%d/%m')}"
+          + (f" | {montant} €" if montant is not None else "")
           + (f" | {km} km" if km is not None else " | km non trouve"))
     _etendre_plages(sheets_svc, spreadsheet_id, onglet, ligne)
     return ligne
 
 
-def _inscrire_en_attente(sheets_svc, spreadsheet_id, cible, nom, prenom, numero_commande=None, km=None):
-    """Ajoute une ligne (Nom, Prénom, Jour, N° commande, km) dans EN ATTENTE. Le
-    n° de commande sert d'identifiant fiable pour l'annulation, le nom seul
-    ne suffisant pas quand deux commandes partagent le même nom et jour. `km`
-    est recupere sur Shopopop des le traitement de la commande (meme si la
-    livraison n'est renseignee que plus tard dans l'onglet du mois), pour ne
-    pas avoir a interroger Shopopop une seconde fois lors de la promotion."""
+def _inscrire_en_attente(sheets_svc, spreadsheet_id, cible, nom, prenom, numero_commande=None,
+                         montant=None, km=None):
+    """Ajoute une ligne (Nom, Prénom, Jour, N° commande, Montant, km) dans EN
+    ATTENTE. Le n° de commande sert d'identifiant fiable pour l'annulation, le
+    nom seul ne suffisant pas quand deux commandes partagent le même nom et
+    jour. `montant` et `km` sont recuperes des le traitement de la commande
+    (meme si la livraison n'est renseignee que plus tard dans l'onglet du
+    mois), pour ne pas avoir a interroger Shopopop une seconde fois lors de la
+    promotion."""
     onglet = _trouver_onglet(sheets_svc, spreadsheet_id, ONGLET_EN_ATTENTE)
     if not onglet:
         onglet = _creer_onglet_en_attente(sheets_svc, spreadsheet_id)
     ligne = _premiere_ligne_libre(sheets_svc, spreadsheet_id, onglet, "A")
     _assurer_ligne(sheets_svc, spreadsheet_id, onglet, ligne)
     sheets_svc.spreadsheets().values().update(
-        spreadsheetId=spreadsheet_id, range=f"'{onglet}'!A{ligne}:E{ligne}",
+        spreadsheetId=spreadsheet_id, range=f"'{onglet}'!A{ligne}:F{ligne}",
         valueInputOption="USER_ENTERED",
         body={"values": [[nom, prenom, cible.strftime("%d/%m"), numero_commande or "",
+                           montant if montant is not None else "",
                            km if km is not None else ""]]},
     ).execute()
     print(f"    LIVRAISON DRIVE 2026 / {ONGLET_EN_ATTENTE} L{ligne} : "
           f"{cible.strftime('%d/%m')} | {numero_commande or ''}"
+          + (f" | {montant} €" if montant is not None else "")
           + (f" | {km} km" if km is not None else " | km non trouve"))
 
 
@@ -631,14 +641,16 @@ def annuler_commande_livraison(sheets_svc, spreadsheet_id, nom, prenom, date_cde
 
 
 def traiter_commande_livraison(sheets_svc, spreadsheet_id, nom, prenom, date_cde_str,
-                                numero_commande=None, maintenant=None,
+                                numero_commande=None, montant=None, maintenant=None,
                                 shopopop_token=None, shopopop_drive_id=None):
     """A appeler pour chaque commande en LIVRAISON (detectee via ',Livraison,'
     sur la 2e ligne de bon_prepa.txt). `date_cde_str` est au format
     JJ/MM/AAAA (extrait du PDF par extraire_client_creneau_pdf). `numero_commande`
     est reporte dans la colonne N° cde/N° commande (onglet du mois ou EN
     ATTENTE selon le cas), pour identifier la ligne sans ambiguite en cas
-    d'annulation. `shopopop_token`/
+    d'annulation. `montant` (montant de la commande, extrait du PDF par
+    auto_prepa.py) est reporte dans la colonne Montant, laissee vide si absent.
+    `shopopop_token`/
     `shopopop_drive_id` (obtenus via connecter_shopopop) servent a recuperer
     la distance (colonne km), y compris quand la commande part en EN ATTENTE
     (la livraison est deja visible sur Shopopop des la commande, meme si sa
@@ -684,10 +696,10 @@ def traiter_commande_livraison(sheets_svc, spreadsheet_id, nom, prenom, date_cde
         if date_cde == aujourdhui or (
                 date_cde == _lendemain_ouvre(aujourdhui) and maintenant.hour >= HEURE_PROMOTION):
             _inscrire_commande(sheets_svc, spreadsheet_id, date_cde, nom_maj, prenom_maj,
-                                numero_commande, km)
+                                numero_commande, montant, km)
         else:
             _inscrire_en_attente(sheets_svc, spreadsheet_id, date_cde, nom_maj, prenom_maj,
-                                  numero_commande, km)
+                                  numero_commande, montant, km)
         return km is None
     except Exception as e:
         print(f"    Ecriture LIVRAISON DRIVE 2026 echouee (commande {numero_commande}) : {e}")
@@ -716,13 +728,13 @@ def _lignes_livraison(sheets_svc, spreadsheet_id, maintenant):
             continue
         res = sheets_svc.spreadsheets().values().get(
             spreadsheetId=spreadsheet_id,
-            range=f"'{onglet}'!A2:E{1 + _MAX_LIGNES}").execute()
+            range=f"'{onglet}'!A2:F{1 + _MAX_LIGNES}").execute()
         for i, row in enumerate(res.get("values", [])):
             numero = row[0].strip() if len(row) > 0 and row[0] else ""
             date_val = row[1].strip() if len(row) > 1 and row[1] else ""
             nom = row[2].strip() if len(row) > 2 and row[2] else ""
             prenom = row[3].strip() if len(row) > 3 and row[3] else ""
-            km_val = row[4].strip() if len(row) > 4 and row[4] else ""
+            km_val = row[5].strip() if len(row) > 5 and row[5] else ""
             if not date_val or not nom:
                 continue
             cible = _parser_jour(date_val, aujourdhui)
@@ -734,13 +746,13 @@ def _lignes_livraison(sheets_svc, spreadsheet_id, maintenant):
     if onglet_attente:
         res = sheets_svc.spreadsheets().values().get(
             spreadsheetId=spreadsheet_id,
-            range=f"'{onglet_attente}'!A2:E{1 + _MAX_LIGNES}").execute()
+            range=f"'{onglet_attente}'!A2:F{1 + _MAX_LIGNES}").execute()
         for i, row in enumerate(res.get("values", [])):
             nom = row[0].strip() if len(row) > 0 and row[0] else ""
             prenom = row[1].strip() if len(row) > 1 and row[1] else ""
             jour = row[2].strip() if len(row) > 2 and row[2] else ""
             numero = row[3].strip() if len(row) > 3 and row[3] else ""
-            km_val = row[4].strip() if len(row) > 4 and row[4] else ""
+            km_val = row[5].strip() if len(row) > 5 and row[5] else ""
             if not nom or not jour:
                 continue
             cible = _parser_jour(jour, aujourdhui)
@@ -821,7 +833,7 @@ def retenter_km_manquants(sheets_svc, spreadsheet_id, shopopop_token, shopopop_d
         if km is None:
             continue
         sheets_svc.spreadsheets().values().update(
-            spreadsheetId=spreadsheet_id, range=f"'{onglet}'!E{ligne}",
+            spreadsheetId=spreadsheet_id, range=f"'{onglet}'!F{ligne}",
             valueInputOption="USER_ENTERED", body={"values": [[km]]}).execute()
         print(f"    LIVRAISON DRIVE 2026 / {onglet} L{ligne} : km recupere en retentative "
               f"-> {km} km.")
@@ -832,7 +844,7 @@ def retenter_km_manquants(sheets_svc, spreadsheet_id, shopopop_token, shopopop_d
 
 
 def _fond_cellule_km(sheets_svc, spreadsheet_id, titre_onglet, ligne, couleur):
-    """Applique `couleur` au fond de la cellule km (colonne E) de `ligne`, ou
+    """Applique `couleur` au fond de la cellule km (colonne F) de `ligne`, ou
     le remet au fond par defaut du classeur quand `couleur` vaut None."""
     sheet_id = _sheet_id(sheets_svc, spreadsheet_id, titre_onglet)
     if sheet_id is None:
@@ -844,7 +856,7 @@ def _fond_cellule_km(sheets_svc, spreadsheet_id, titre_onglet, ligne, couleur):
                 "range": {
                     "sheetId": sheet_id,
                     "startRowIndex": ligne - 1, "endRowIndex": ligne,
-                    "startColumnIndex": 4, "endColumnIndex": 5,
+                    "startColumnIndex": 5, "endColumnIndex": 6,
                 },
                 "cell": {"userEnteredFormat":
                          {"backgroundColor": couleur} if couleur else {}},
@@ -1077,7 +1089,7 @@ def lire_commandes_jour(sheets_svc, spreadsheet_id, aujourdhui):
     """Retourne [(ligne, nom_complet, km), ...] des commandes en LIVRAISON
     inscrites pour `aujourdhui` dans l'onglet du mois de `aujourdhui` de
     LIVRAISON DRIVE 2026 (colonne B = Date au format JJ/MM, colonne C = Nom,
-    colonne D = Prénom, colonne E = km ; nom_complet = "Nom Prénom", pour la
+    colonne D = Prénom, colonne F = km ; nom_complet = "Nom Prénom", pour la
     recherche cote Shopopop). `ligne` (numero de ligne dans l'onglet) sert a
     cibler la cellule a colorer via marquer_livree(). Utilisé par le
     workflow "Vérif LAD" pour vérifier chaque soir que ces commandes ont
@@ -1090,13 +1102,13 @@ def lire_commandes_jour(sheets_svc, spreadsheet_id, aujourdhui):
     jour_str = aujourdhui.strftime("%d/%m")
     res = sheets_svc.spreadsheets().values().get(
         spreadsheetId=spreadsheet_id,
-        range=f"'{onglet}'!A2:E{1 + _MAX_LIGNES}").execute()
+        range=f"'{onglet}'!A2:F{1 + _MAX_LIGNES}").execute()
     commandes = []
     for i, row in enumerate(res.get("values", [])):
         date_val = row[1].strip() if len(row) > 1 and row[1] else ""
         nom = row[2].strip() if len(row) > 2 and row[2] else ""
         prenom = row[3].strip() if len(row) > 3 and row[3] else ""
-        km = row[4].strip() if len(row) > 4 and row[4] else ""
+        km = row[5].strip() if len(row) > 5 and row[5] else ""
         if date_val == jour_str and nom:
             commandes.append((2 + i, f"{nom} {prenom}".strip(), km))
     return commandes
@@ -1152,9 +1164,9 @@ def traiter_en_attente(sheets_svc, spreadsheet_id, maintenant=None):
     le samedi ou c'est le lundi, le dimanche etant ferme), et les retire de
     EN ATTENTE. Appelee par auto_prepa.py une fois 15h passees, quand
     promotion_en_attente_necessaire() detecte qu'il y a quelque chose a
-    promouvoir. Le km, deja recupere sur Shopopop au moment ou la commande a
-    ete mise en EN ATTENTE (colonne E), est simplement reporte tel quel — pas
-    de nouvel appel Shopopop ici."""
+    promouvoir. Le montant et le km, deja recuperes au moment ou la commande a
+    ete mise en EN ATTENTE (colonnes E et F), sont simplement reportes tels
+    quels — pas de nouvel appel Shopopop ici."""
     onglet = _trouver_onglet(sheets_svc, spreadsheet_id, ONGLET_EN_ATTENTE)
     if not onglet:
         print(f"  Onglet '{ONGLET_EN_ATTENTE}' introuvable, rien a traiter.")
@@ -1165,7 +1177,7 @@ def traiter_en_attente(sheets_svc, spreadsheet_id, maintenant=None):
     lendemain = _lendemain_ouvre(aujourdhui)
 
     res = sheets_svc.spreadsheets().values().get(
-        spreadsheetId=spreadsheet_id, range=f"'{onglet}'!A2:E{1 + _MAX_LIGNES}").execute()
+        spreadsheetId=spreadsheet_id, range=f"'{onglet}'!A2:F{1 + _MAX_LIGNES}").execute()
     lignes = res.get("values", [])
 
     a_traiter, a_garder = [], []
@@ -1174,14 +1186,15 @@ def traiter_en_attente(sheets_svc, spreadsheet_id, maintenant=None):
         prenom = row[1].strip() if len(row) > 1 and row[1] else ""
         jour = row[2].strip() if len(row) > 2 and row[2] else ""
         numero_commande = row[3].strip() if len(row) > 3 and row[3] else ""
-        km = row[4].strip() if len(row) > 4 and row[4] else ""
+        montant = row[4].strip() if len(row) > 4 and row[4] else ""
+        km = row[5].strip() if len(row) > 5 and row[5] else ""
         if not nom and not jour:
             continue
         cible = _parser_jour(jour, aujourdhui) if jour else None
         if cible == lendemain:
-            a_traiter.append((cible, nom, prenom, numero_commande, km))
+            a_traiter.append((cible, nom, prenom, numero_commande, montant, km))
         else:
-            a_garder.append((nom, prenom, jour, numero_commande, km))
+            a_garder.append((nom, prenom, jour, numero_commande, montant, km))
 
     print(f"  EN ATTENTE : {len(a_traiter)} commande(s) pour le {lendemain.strftime('%d/%m')}, "
           f"{len(a_garder)} conservee(s).")
@@ -1189,13 +1202,13 @@ def traiter_en_attente(sheets_svc, spreadsheet_id, maintenant=None):
     # Une commande qui n'a pas pu etre inscrite reste dans EN ATTENTE (sinon
     # l'effacement ci-dessous la perdrait) : elle sera retentee au prochain
     # passage, le garde-fou d'auto_prepa.py la voyant toujours a promouvoir.
-    for cible, nom, prenom, numero_commande, km in a_traiter:
+    for cible, nom, prenom, numero_commande, montant, km in a_traiter:
         if not _inscrire_commande(sheets_svc, spreadsheet_id, cible, nom, prenom,
-                                   numero_commande or None, km or None):
-            a_garder.append((nom, prenom, cible.strftime("%d/%m"), numero_commande, km))
+                                   numero_commande or None, montant or None, km or None):
+            a_garder.append((nom, prenom, cible.strftime("%d/%m"), numero_commande, montant, km))
 
     sheets_svc.spreadsheets().values().clear(
-        spreadsheetId=spreadsheet_id, range=f"'{onglet}'!A2:E{1 + _MAX_LIGNES}", body={}).execute()
+        spreadsheetId=spreadsheet_id, range=f"'{onglet}'!A2:F{1 + _MAX_LIGNES}", body={}).execute()
     if a_garder:
         sheets_svc.spreadsheets().values().update(
             spreadsheetId=spreadsheet_id, range=f"'{onglet}'!A2",

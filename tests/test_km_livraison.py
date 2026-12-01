@@ -154,12 +154,20 @@ def _fake_download(buf, fileId):
     return _Dl(_fake_download.drive._files.fichiers[fileId[3:]])
 
 
+def _avec_montant_vide(ligne):
+    """Insere une colonne Montant vide avant la derniere colonne (km) d'une
+    ligne a l'ancien format a 5 colonnes, pour matcher le nouveau format a 6
+    colonnes (.../Montant/km) sans reecrire tous les appels existants."""
+    ligne = list(ligne)
+    return ligne[:-1] + [""] + ligne[-1:] if len(ligne) == 5 else ligne
+
+
 def _classeur(lignes_mois, lignes_attente=()):
     return {
-        "SEPTEMBRE": [["N° cde", "Date", "Nom", "Prénom", "Distance"]]
-                     + [list(l) for l in lignes_mois],
-        ld.ONGLET_EN_ATTENTE: [["Nom", "Prénom", "Jour", "N° commande", "km"]]
-                              + [list(l) for l in lignes_attente],
+        "SEPTEMBRE": [["N° cde", "Date", "Nom", "Prénom", "Montant", "Distance"]]
+                     + [_avec_montant_vide(l) for l in lignes_mois],
+        ld.ONGLET_EN_ATTENTE: [["Nom", "Prénom", "Jour", "N° commande", "Montant", "km"]]
+                              + [_avec_montant_vide(l) for l in lignes_attente],
     }
 
 
@@ -254,7 +262,7 @@ class TestRetentative(_BaseKm):
             sheets, SPREADSHEET_ID, "jeton", "14156", maintenant=MAINTENANT,
             rattrapees=rattrapees)
         self.assertEqual(sheets.spreadsheets().values().updates,
-                         [("'SEPTEMBRE'!E2", [[5.43]])])
+                         [("'SEPTEMBRE'!F2", [[5.43]])])
         self.assertEqual(restants, [], "la ligne rattrapee ne doit plus etre signalable")
         self.assertEqual(rattrapees,
                          {"54924251": ("SEPTEMBRE", 2, "PAUMIER", "MARILYNE", 5.43)},
@@ -276,7 +284,7 @@ class TestSignalement(_BaseKm):
         self.assertEqual(self._signaler(sheets, drive),
                          [("54924251", "PAUMIER", "MARILYNE", "15/09/2026")])
         self.assertEqual(sheets.spreadsheets().formats,
-                         [(0, 2, 4, ld._ORANGE_KM_A_COMPLETER)],
+                         [(0, 2, 5, ld._ORANGE_KM_A_COMPLETER)],
                          "la cellule km est surlignee pour la saisie manuelle")
         self.assertTrue(drive.attente()["54924251"]["signale"])
 
@@ -327,7 +335,7 @@ class TestSignalement(_BaseKm):
         self.assertEqual(
             self._signaler(sheets, drive, levees=levees, rattrapees={"54924251": ("SEPTEMBRE", 2, "PAUMIER", "MARILYNE", "5,43")}), [])
         self.assertEqual(levees, [("54924251", "PAUMIER", "MARILYNE", "5,43")])
-        self.assertEqual(sheets.spreadsheets().formats, [(0, 2, 4, None)],
+        self.assertEqual(sheets.spreadsheets().formats, [(0, 2, 5, None)],
                          "le surlignage orange est retire")
         self.assertEqual(drive.attente(), {})
 
@@ -337,7 +345,7 @@ class TestSignalement(_BaseKm):
         levees = []
         self._signaler(sheets, drive, levees=levees, rattrapees={"54924252": (ld.ONGLET_EN_ATTENTE, 2, "DUPONT", "JEAN", "4,64")})
         self.assertEqual(levees, [("54924252", "DUPONT", "JEAN", "4,64")])
-        self.assertEqual(sheets.spreadsheets().formats, [(1, 2, 4, None)])
+        self.assertEqual(sheets.spreadsheets().formats, [(1, 2, 5, None)])
 
     def test_km_saisi_a_la_main_retire_l_orange_sans_email(self):
         """Distance absente de `rattrapees` : elle vient d'etre saisie a la
@@ -348,7 +356,7 @@ class TestSignalement(_BaseKm):
         levees = []
         self._signaler(sheets, drive, levees=levees)
         self.assertEqual(levees, [])
-        self.assertEqual(sheets.spreadsheets().formats, [(0, 2, 4, None)])
+        self.assertEqual(sheets.spreadsheets().formats, [(0, 2, 5, None)])
         self.assertEqual(drive.attente(), {})
 
     def test_pas_de_levee_si_la_commande_a_ete_annulee(self):
@@ -439,7 +447,7 @@ class TestCycleComplet(_BaseKm):
                       km_trouve=4.64),
             [], "pas de nouvelle demande de saisie")
         self.assertEqual(self.levees, [("55282166", "BONVALLET", "GINETTE", 4.64)])
-        self.assertEqual(sheets.spreadsheets().formats[-1], (1, 2, 4, None),
+        self.assertEqual(sheets.spreadsheets().formats[-1], (1, 2, 5, None),
                          "la cellule km n'est plus surlignee")
         self.assertEqual(drive.attente(), {})
 
