@@ -67,6 +67,33 @@ class TestCreneauEnvoiMatin(unittest.TestCase):
             self.assertEqual(ap._dans_creneau_envoi_matin(dt), attendu, dt)
 
 
+class TestTropTardPourAnticipationJour(unittest.TestCase):
+
+    def test_cas(self):
+        cas = [
+            # Lundi-vendredi : limite 6h15.
+            (datetime(2026, 10, 29, 6, 15, 59, tzinfo=_TZ), "29_10", "10_2026", False),
+            (datetime(2026, 10, 29, 6, 16, 0, tzinfo=_TZ), "29_10", "10_2026", True),
+            (datetime(2026, 10, 29, 6, 0, 0, tzinfo=_TZ), "29_10", "10_2026", False),
+            # Samedi : limite 5h15.
+            (datetime(2026, 10, 31, 5, 15, 59, tzinfo=_TZ), "31_10", "10_2026", False),
+            (datetime(2026, 10, 31, 5, 16, 0, tzinfo=_TZ), "31_10", "10_2026", True),
+            # Dimanche : aucune limite definie.
+            (datetime(2026, 11, 1, 12, 0, 0, tzinfo=_TZ), "01_11", "11_2026", False),
+            # Un autre jour que celui de la reception : jamais trop tard.
+            (datetime(2026, 10, 29, 23, 0, 0, tzinfo=_TZ), "30_10", "10_2026", False),
+        ]
+        for dt, jj_mm, mm_aaaa, attendu in cas:
+            self.assertEqual(
+                ap._trop_tard_pour_anticipation_jour(jj_mm, mm_aaaa, dt), attendu,
+                (dt, jj_mm, mm_aaaa))
+
+    def test_sans_heure_de_reception_utilise_maintenant(self):
+        with mock.patch("auto_prepa.datetime") as m_dt:
+            m_dt.now.return_value = datetime(2026, 10, 29, 7, 0, 0, tzinfo=_TZ)
+            self.assertTrue(ap._trop_tard_pour_anticipation_jour("29_10", "10_2026"))
+
+
 class TestMailSecours(unittest.TestCase):
 
     def setUp(self):
