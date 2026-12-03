@@ -2370,6 +2370,32 @@ def _dans_creneau_envoi_matin(dt):
     return (h1, m1) <= (dt.hour, dt.minute) <= (h2, m2)
 
 
+# Heure limite (Paris) de reception d'une commande du jour pour l'ajouter
+# encore a l'anticipation : passe cette heure, l'anticipation du matin de ce
+# jour est deja partie (ou en passe de l'etre, cf. _CRENEAUX_ENVOI_MATIN) et
+# n'est relancee qu'une fois dans la journee - y integrer une commande arrivee
+# apres ne servirait donc a rien.
+_HEURES_LIMITE_ANTICIPATION_JOUR = {
+    **{jour: (6, 15) for jour in range(5)},   # lundi..vendredi
+    5: (5, 15),                               # samedi
+}
+
+
+def _trop_tard_pour_anticipation_jour(dossier_jj_mm, dossier_mm_aaaa, dt_reception=None):
+    """True si dossier_jj_mm/dossier_mm_aaaa designent le jour meme et que
+    dt_reception (reception de la commande, Paris ; maintenant par defaut) est
+    posterieure a l'heure limite de ce jour de la semaine (cf.
+    _HEURES_LIMITE_ANTICIPATION_JOUR)."""
+    dt_reception = dt_reception or datetime.now(_TZ)
+    if (dossier_jj_mm, dossier_mm_aaaa) != (dt_reception.strftime("%d_%m"),
+                                             dt_reception.strftime("%m_%Y")):
+        return False
+    limite = _HEURES_LIMITE_ANTICIPATION_JOUR.get(dt_reception.weekday())
+    if not limite:
+        return False
+    return (dt_reception.hour, dt_reception.minute) > limite
+
+
 # Rayons repris dans le PDF d'anticipation (RAYONS_LETTRE d'anticipation_commandes) :
 # lettre = dernier champ d'une ligne de bon_anticipation. Les autres rayons
 # (ex. F fromage a la coupe) ne sont pas de l'anticipation.
@@ -2965,13 +2991,18 @@ def _traiter_commande_pdf(drive_svc, gmail_svc, sheets_svc, pdf, dossier_jj_mm, 
     if os.path.exists(anticipation_dst) and os.path.getsize(anticipation_dst) > 0:
         with open(anticipation_dst, encoding="utf-8") as _f:
             contenu_anticipation = _f.read()
-        archiver_anticipation_drive(drive_svc, anticipation_dst, dossier_jj_mm, dossier_mm_aaaa,
-                                    ecraser=regeneration)
-        declencher_assemblage_anticipation(order_num, dossier_jj_mm, dossier_mm_aaaa,
-                                           regenerer=regeneration)
-        _alerter_si_arrivee_pendant_envoi_matin(
-            gmail_svc, order_num, contenu_anticipation, dossier_jj_mm, dossier_mm_aaaa,
-            RECEPTION_EMAIL_COMMANDE.get(order_num))
+        if _trop_tard_pour_anticipation_jour(dossier_jj_mm, dossier_mm_aaaa,
+                                             RECEPTION_EMAIL_COMMANDE.get(order_num)):
+            print(f"    Anticipation du {dossier_jj_mm} ignoree pour la cde {order_num} : "
+                  f"arrivee apres l'heure limite du jour (anticipation du matin deja partie).")
+        else:
+            archiver_anticipation_drive(drive_svc, anticipation_dst, dossier_jj_mm, dossier_mm_aaaa,
+                                        ecraser=regeneration)
+            declencher_assemblage_anticipation(order_num, dossier_jj_mm, dossier_mm_aaaa,
+                                               regenerer=regeneration)
+            _alerter_si_arrivee_pendant_envoi_matin(
+                gmail_svc, order_num, contenu_anticipation, dossier_jj_mm, dossier_mm_aaaa,
+                RECEPTION_EMAIL_COMMANDE.get(order_num))
     elif regeneration:
         supprimer_anticipation_commande_drive(drive_svc, order_num, dossier_jj_mm, dossier_mm_aaaa)
         declencher_assemblage_anticipation(order_num, dossier_jj_mm, dossier_mm_aaaa,
