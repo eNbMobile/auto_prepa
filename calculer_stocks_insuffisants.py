@@ -8,9 +8,10 @@ jours (BDC du Drive, mêmes règles que generer_ventes : commandes annulées
 Un produit est en stock insuffisant si le stock restant est <=
 SEUIL_STOCK_BAS, comme dans le contrôle de stocks : les produits du
 classeur « PRODUIT A ENLEVER » sont exclus, ceux du classeur « DÉLOTAGE »
-aussi (traités par le délotage). Le PDF (même format que le PDF « Stocks
-insuffisant Drive » du contrôle, trié selon le chemin de préparation) est
-envoyé par mail aux deux adresses du contrôle de stocks (email_destinataire
+aussi (traités par le délotage). Deux PDF (même format que le PDF « Stocks
+insuffisant Drive » du contrôle, triés selon le chemin de préparation) : les
+produits à aller chercher en réserve (classeur « DRIVE LGV ») d'un côté, le
+reste de l'autre. Ils sont envoyés dans un même mail aux deux adresses du contrôle de stocks (email_destinataire
 et email_destinataire_2 de config.json).
 
 Les ventes d'un jour déjà archivées (Archives/ventes/ventes_JJ_MM.csv) sont
@@ -163,8 +164,9 @@ def calculer_stock_insuffisant(stock_j1, classeurs, ventes_jours, gencods_r1, li
     return rows
 
 
-def envoyer_par_mail(chemin, dates_txt, nom_j1, nb):
-    """Envoie le PDF par mail aux deux adresses du contrôle de stocks."""
+def envoyer_par_mail(chemins, dates_txt, nom_j1, nb, nb_reserve=0):
+    """Envoie les PDF (réserve LGV puis reste) par mail aux deux adresses du
+    contrôle de stocks. nb : total des produits, dont nb_reserve en réserve."""
     import base64
     from email.mime.multipart import MIMEMultipart
     from email.mime.text import MIMEText
@@ -178,14 +180,18 @@ def envoyer_par_mail(chemin, dates_txt, nom_j1, nb):
         msg['Cc'] = cs.EMAIL_COPIE_STOCK
     pluriel = 's' if nb > 1 else ''
     msg['Subject'] = f"Stocks insuffisant Drive - ventes du {dates_txt} — {nb} produit{pluriel}"
+    nb_reste = nb - nb_reserve
     corps = (f"Stocks insuffisant Drive - {nom_j1} - ventes du {dates_txt}\n\n"
-             f"  {nb} produit{pluriel} (stock restant ≤ {cs.SEUIL_STOCK_BAS})\n\n"
-             f"Détail en pièce jointe.")
+             f"  {nb} produit{pluriel} (stock restant ≤ {cs.SEUIL_STOCK_BAS})\n"
+             f"    - à aller chercher en réserve (classeur {cs.CLASSEUR_LGV}) : {nb_reserve}\n"
+             f"    - autres : {nb_reste}\n\n"
+             f"Détail en pièce(s) jointe(s).")
     msg.attach(MIMEText(corps, 'plain', 'utf-8'))
-    with open(chemin, 'rb') as f:
-        part = MIMEApplication(f.read(), 'pdf')
-    part.add_header('Content-Disposition', 'attachment', filename=os.path.basename(chemin))
-    msg.attach(part)
+    for chemin in chemins:
+        with open(chemin, 'rb') as f:
+            part = MIMEApplication(f.read(), 'pdf')
+        part.add_header('Content-Disposition', 'attachment', filename=os.path.basename(chemin))
+        msg.attach(part)
     raw = base64.urlsafe_b64encode(msg.as_bytes()).decode()
     svc.users().messages().send(userId='me', body={'raw': raw}).execute()
     print("  Email envoyé.")
@@ -263,15 +269,28 @@ def main():
     dates_txt = texte_jours(jours)
     suffixe = (f"{jours[0].strftime('%Y%m%d')}_au_{jours[-1].strftime('%Y%m%d')}"
                if " au " in dates_txt else "_".join(d.strftime('%Y%m%d') for d in jours))
-    nom_pdf = os.path.join(cs.WORK_DIR, f"stock_insuffisant_{suffixe}.pdf")
-    titre = (f"<b>Stocks insuffisant Drive - {nom_j1} - ventes du {dates_txt}</b>"
-             f"&nbsp;&nbsp;({len(rows)} produit{'s' if len(rows) > 1 else ''})")
     # Colonnes : stock du matin (J1), ventes prévisionnelles, stock restant
     prevision_map = {r[0]: (r[2], r[4]) for r in rows}
     rows_pdf = [(g, s, v, 0, s, 0, '', lib) for g, s, v, _, _, _, _, lib in rows]
-    pdf = cs._construire_pdf_tableau(rows_pdf, titre, nom_pdf, complet=False, vms_map=vms_map,
-                                     prevision_map=prevision_map)
-    envoye = bool(pdf) and envoyer_par_mail(pdf, dates_txt, nom_j1, len(rows))
+    # Deux PDF : produits à aller chercher en réserve (classeur DRIVE LGV)
+    # d'un côté, le reste de l'autre.
+    reserve, reste = cs.separer_reserve_lgv(rows_pdf, classeurs)
+    pdfs = []
+    for lignes, prefixe, libelle in (
+            (reserve, "stock_insuffisant_reserve_lgv", "Stocks insuffisant Drive - Réserve LGV"),
+            (reste, "stock_insuffisant", "Stocks insuffisant Drive")):
+        if not lignes:
+            continue
+        nom_pdf = os.path.join(cs.WORK_DIR, f"{prefixe}_{suffixe}.pdf")
+        titre = (f"<b>{libelle} - {nom_j1} - ventes du {dates_txt}</b>"
+                 f"&nbsp;&nbsp;({len(lignes)} produit{'s' if len(lignes) > 1 else ''})")
+        pdf = cs._construire_pdf_tableau(lignes, titre, nom_pdf, complet=False, vms_map=vms_map,
+                                         prevision_map=prevision_map)
+        if not pdf:
+            pdfs = []
+            break
+        pdfs.append(pdf)
+    envoye = bool(pdfs) and envoyer_par_mail(pdfs, dates_txt, nom_j1, len(rows), len(reserve))
     publier_mobudrive(f_j1)  # après le mail : ne le retarde jamais
     if not envoye:
         print("ERREUR : PDF non généré ou non envoyé par mail.")
