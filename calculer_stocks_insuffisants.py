@@ -10,7 +10,8 @@ SEUIL_STOCK_BAS, comme dans le contrôle de stocks : les produits du
 classeur « PRODUIT A ENLEVER » sont exclus, ceux du classeur « DÉLOTAGE »
 aussi (traités par le délotage). Deux PDF (même format que le PDF « Stocks
 insuffisant Drive » du contrôle, triés selon le chemin de préparation) : les
-produits à aller chercher en réserve (classeur « DRIVE LGV ») d'un côté, le
+produits à aller chercher en réserve (classeurs « DRIVE LGV » et « DRIVE
+STOCK MAGASIN ») d'un côté, le
 reste de l'autre. Ils sont envoyés dans un même mail aux deux adresses du contrôle de stocks (email_destinataire
 et email_destinataire_2 de config.json).
 
@@ -165,7 +166,7 @@ def calculer_stock_insuffisant(stock_j1, classeurs, ventes_jours, gencods_r1, li
 
 
 def envoyer_par_mail(chemins, dates_txt, nom_j1, nb, nb_reserve=0):
-    """Envoie les PDF (réserve LGV puis reste) par mail aux deux adresses du
+    """Envoie les PDF (réserve puis reste) par mail aux deux adresses du
     contrôle de stocks. nb : total des produits, dont nb_reserve en réserve."""
     import base64
     from email.mime.multipart import MIMEMultipart
@@ -183,7 +184,7 @@ def envoyer_par_mail(chemins, dates_txt, nom_j1, nb, nb_reserve=0):
     nb_reste = nb - nb_reserve
     corps = (f"Stocks insuffisant Drive - {nom_j1} - ventes du {dates_txt}\n\n"
              f"  {nb} produit{pluriel} (stock restant ≤ {cs.SEUIL_STOCK_BAS})\n"
-             f"    - à aller chercher en réserve (classeur {cs.CLASSEUR_LGV}) : {nb_reserve}\n"
+             f"    - à aller chercher en réserve (classeurs {' et '.join(cs.CLASSEURS_RESERVE)}) : {nb_reserve}\n"
              f"    - autres : {nb_reste}\n\n"
              f"Détail en pièce(s) jointe(s).")
     msg.attach(MIMEText(corps, 'plain', 'utf-8'))
@@ -272,12 +273,12 @@ def main():
     # Colonnes : stock du matin (J1), ventes prévisionnelles, stock restant
     prevision_map = {r[0]: (r[2], r[4]) for r in rows}
     rows_pdf = [(g, s, v, 0, s, 0, '', lib) for g, s, v, _, _, _, _, lib in rows]
-    # Deux PDF : produits à aller chercher en réserve (classeur DRIVE LGV)
-    # d'un côté, le reste de l'autre.
-    reserve, reste = cs.separer_reserve_lgv(rows_pdf, classeurs)
+    # Deux PDF : produits à aller chercher en réserve (classeurs DRIVE LGV et
+    # DRIVE STOCK MAGASIN) d'un côté, le reste de l'autre.
+    reserve, reste = cs.separer_reserve(rows_pdf, classeurs)
     pdfs = []
     for lignes, prefixe, libelle in (
-            (reserve, "stock_insuffisant_reserve_lgv", "Stocks insuffisant Drive - Réserve LGV"),
+            (reserve, "stock_insuffisant_reserve", "Stocks insuffisant Drive - Réserve"),
             (reste, "stock_insuffisant", "Stocks insuffisant Drive")):
         if not lignes:
             continue

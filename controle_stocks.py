@@ -37,6 +37,8 @@ SEUIL_STOCK_BAS = 2  # stock J moins ventes du jour et du lendemain <= ce seuil 
 
 CLASSEUR_DELOTAGE   = "DRIVE DELOTAGE"          # comparé normalisé (majuscules, sans accents)
 CLASSEUR_LGV        = "DRIVE LGV"               # idem, pour l'alerte "LGV à commander"
+CLASSEUR_STOCK_MAG  = "DRIVE STOCK MAGASIN"     # idem, produits en réserve avec LGV
+CLASSEURS_RESERVE   = (CLASSEUR_LGV, CLASSEUR_STOCK_MAG)  # PDF stocks insuffisants « réserve »
 CLASSEUR_A_ENLEVER  = "** DRIVE PRODUIT A ENLEVER **"  # idem, exclu des stocks insuffisants
 
 # Fichier promo (Drive : GITHUB/PROMOS/PROMOS.xlsx) : un bloc de gencods par
@@ -60,14 +62,14 @@ def _normaliser_classeur(texte):
     return sans_accents.replace('*', '').strip()
 
 
-def separer_reserve_lgv(rows, classeurs):
+def separer_reserve(rows, classeurs):
     """Sépare les lignes (gencod en 1re position) en deux listes, ordre
-    conservé : (produits à aller chercher en réserve = classeur DRIVE LGV,
-    reste)."""
-    lgv = _normaliser_classeur(CLASSEUR_LGV)
+    conservé : (produits à aller chercher en réserve = classeurs DRIVE LGV
+    et DRIVE STOCK MAGASIN, reste)."""
+    res = {_normaliser_classeur(c) for c in CLASSEURS_RESERVE}
     reserve, reste = [], []
     for r in rows:
-        (reserve if _normaliser_classeur(classeurs.get(r[0], '')) == lgv else reste).append(r)
+        (reserve if _normaliser_classeur(classeurs.get(r[0], '')) in res else reste).append(r)
     return reserve, reste
 
 DRIVE_CONFIG_FOLDER_ID = os.environ.get("DRIVE_CONFIG_FOLDER_ID", "")
@@ -1455,13 +1457,13 @@ def generer_pdf_stock_insuffisant(stock_bas, date_courante, vms_map=None, previs
                                   reserve=False):
     """Génère un PDF listant tous les produits dont le stock J, une fois les
     ventes du jour et du lendemain déduites, est <= SEUIL_STOCK_BAS.
-    reserve=True : PDF des produits à aller chercher en réserve (classeur
-    DRIVE LGV). Retourne le chemin ou None."""
+    reserve=True : PDF des produits à aller chercher en réserve (classeurs
+    DRIVE LGV et DRIVE STOCK MAGASIN). Retourne le chemin ou None."""
     if not stock_bas:
         return None
 
-    prefixe = "stock_insuffisant_reserve_lgv" if reserve else "stock_insuffisant"
-    libelle = "Stocks insuffisant Drive - Réserve LGV" if reserve else "Stocks insuffisant Drive"
+    prefixe = "stock_insuffisant_reserve" if reserve else "stock_insuffisant"
+    libelle = "Stocks insuffisant Drive - Réserve" if reserve else "Stocks insuffisant Drive"
     nom_pdf = f"{prefixe}_{date_courante.strftime('%Y%m%d')}.pdf"
     titre_html = (f"<b>{libelle} - {date_courante.strftime('%d/%m/%Y')}</b>"
                   f"&nbsp;&nbsp;({len(stock_bas)} produit{'s' if len(stock_bas) > 1 else ''})")
@@ -1501,7 +1503,7 @@ def envoyer_email_pdf(pdf_ecarts, pdf_stock_bas, pdf_a_deloter, date_j1, nb_ecar
                       nb_stock_bas, nb_a_deloter, date_debut=None, date_courante=None,
                       pdf_reserve=None, nb_reserve=0):
     """Envoie par email les PDF d'écarts, de stocks insuffisants (réserve
-    LGV et reste, séparés) et/ou d'articles à déloter (Gmail API)."""
+    LGV + stock magasin et reste, séparés) et/ou d'articles à déloter (Gmail API)."""
     try:
         import base64
         from email.mime.multipart import MIMEMultipart
@@ -1525,7 +1527,7 @@ def envoyer_email_pdf(pdf_ecarts, pdf_stock_bas, pdf_a_deloter, date_j1, nb_ecar
         if nb_stock_bas > 0:
             parties_sujet.append(f"{nb_stock_bas} stock{'s' if nb_stock_bas > 1 else ''} bas")
         if nb_reserve > 0:
-            parties_sujet.append(f"{nb_reserve} en réserve LGV")
+            parties_sujet.append(f"{nb_reserve} en réserve")
         if nb_a_deloter > 0:
             parties_sujet.append(f"{nb_a_deloter} à déloter")
         msg['Subject'] = f"Contrôle stocks {label_dates}"
@@ -1544,8 +1546,8 @@ def envoyer_email_pdf(pdf_ecarts, pdf_stock_bas, pdf_a_deloter, date_j1, nb_ecar
                       f"{nb_stock_bas} produit{'s' if nb_stock_bas > 1 else ''}\n\n")
         if pdf_reserve:
             date_label = (date_courante or date_j1).strftime('%d/%m/%Y')
-            corps += (f"  Stocks insuffisant Drive - Réserve LGV - {date_label} "
-                      f"(classeur {CLASSEUR_LGV}, à aller chercher en réserve) : "
+            corps += (f"  Stocks insuffisant Drive - Réserve - {date_label} "
+                      f"(classeurs {' et '.join(CLASSEURS_RESERVE)}, à aller chercher en réserve) : "
                       f"{nb_reserve} produit{'s' if nb_reserve > 1 else ''}\n\n")
         if pdf_a_deloter:
             date_label = (date_courante or date_j1).strftime('%d/%m/%Y')
@@ -1869,12 +1871,12 @@ def main():
     nom_pdf_reserve = None
     nom_pdf_a_deloter = None
     # Stocks insuffisants séparés : produits à aller chercher en réserve
-    # (classeur DRIVE LGV) d'un côté, le reste de l'autre.
-    stock_bas_reserve, stock_bas_reste = separer_reserve_lgv(stock_bas, classeurs_stock)
+    # (classeurs DRIVE LGV et DRIVE STOCK MAGASIN) d'un côté, le reste de l'autre.
+    stock_bas_reserve, stock_bas_reste = separer_reserve(stock_bas, classeurs_stock)
     if stock_bas or a_deloter:
         vms_map = calculer_vms([r[0] for r in stock_bas] + [r[0] for r in a_deloter], date_courante)
         if stock_bas_reserve:
-            print("\nGénération PDF stocks insuffisants (réserve LGV) …")
+            print("\nGénération PDF stocks insuffisants (réserve) …")
             nom_pdf_reserve = generer_pdf_stock_insuffisant(stock_bas_reserve, date_courante, vms_map,
                                                             prevision_stock_bas, reserve=True)
         if stock_bas_reste:
