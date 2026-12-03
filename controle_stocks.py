@@ -59,6 +59,17 @@ def _normaliser_classeur(texte):
     sans_accents = ''.join(c for c in d if unicodedata.category(c) != 'Mn')
     return sans_accents.replace('*', '').strip()
 
+
+def separer_reserve_lgv(rows, classeurs):
+    """Sépare les lignes (gencod en 1re position) en deux listes, ordre
+    conservé : (produits à aller chercher en réserve = classeur DRIVE LGV,
+    reste)."""
+    lgv = _normaliser_classeur(CLASSEUR_LGV)
+    reserve, reste = [], []
+    for r in rows:
+        (reserve if _normaliser_classeur(classeurs.get(r[0], '')) == lgv else reste).append(r)
+    return reserve, reste
+
 DRIVE_CONFIG_FOLDER_ID = os.environ.get("DRIVE_CONFIG_FOLDER_ID", "")
 
 DRIVE_CONTROLE_FOLDER_ID = ""
@@ -1440,15 +1451,19 @@ def generer_pdf_ecarts(compares, date_j1, date_debut=None):
     return _construire_pdf_tableau(ecarts, titre_html, nom_pdf)
 
 
-def generer_pdf_stock_insuffisant(stock_bas, date_courante, vms_map=None, prevision_map=None):
+def generer_pdf_stock_insuffisant(stock_bas, date_courante, vms_map=None, prevision_map=None,
+                                  reserve=False):
     """Génère un PDF listant tous les produits dont le stock J, une fois les
     ventes du jour et du lendemain déduites, est <= SEUIL_STOCK_BAS.
-    Retourne le chemin ou None."""
+    reserve=True : PDF des produits à aller chercher en réserve (classeur
+    DRIVE LGV). Retourne le chemin ou None."""
     if not stock_bas:
         return None
 
-    nom_pdf = f"stock_insuffisant_{date_courante.strftime('%Y%m%d')}.pdf"
-    titre_html = (f"<b>Stocks insuffisant Drive - {date_courante.strftime('%d/%m/%Y')}</b>"
+    prefixe = "stock_insuffisant_reserve_lgv" if reserve else "stock_insuffisant"
+    libelle = "Stocks insuffisant Drive - Réserve LGV" if reserve else "Stocks insuffisant Drive"
+    nom_pdf = f"{prefixe}_{date_courante.strftime('%Y%m%d')}.pdf"
+    titre_html = (f"<b>{libelle} - {date_courante.strftime('%d/%m/%Y')}</b>"
                   f"&nbsp;&nbsp;({len(stock_bas)} produit{'s' if len(stock_bas) > 1 else ''})")
     return _construire_pdf_tableau(stock_bas, titre_html, nom_pdf, complet=False, vms_map=vms_map,
                                    prevision_map=prevision_map)
@@ -1483,9 +1498,10 @@ def generer_pdf_lgv(a_commander, date_courante, vms_map, semaine_suivante):
 
 
 def envoyer_email_pdf(pdf_ecarts, pdf_stock_bas, pdf_a_deloter, date_j1, nb_ecart, manquant, surplus,
-                      nb_stock_bas, nb_a_deloter, date_debut=None, date_courante=None):
-    """Envoie par email les PDF d'écarts, de stocks insuffisants et/ou
-    d'articles à déloter (Gmail API)."""
+                      nb_stock_bas, nb_a_deloter, date_debut=None, date_courante=None,
+                      pdf_reserve=None, nb_reserve=0):
+    """Envoie par email les PDF d'écarts, de stocks insuffisants (réserve
+    LGV et reste, séparés) et/ou d'articles à déloter (Gmail API)."""
     try:
         import base64
         from email.mime.multipart import MIMEMultipart
@@ -1508,6 +1524,8 @@ def envoyer_email_pdf(pdf_ecarts, pdf_stock_bas, pdf_a_deloter, date_j1, nb_ecar
             parties_sujet.append(f"{nb_ecart} écart{'s' if nb_ecart > 1 else ''}")
         if nb_stock_bas > 0:
             parties_sujet.append(f"{nb_stock_bas} stock{'s' if nb_stock_bas > 1 else ''} bas")
+        if nb_reserve > 0:
+            parties_sujet.append(f"{nb_reserve} en réserve LGV")
         if nb_a_deloter > 0:
             parties_sujet.append(f"{nb_a_deloter} à déloter")
         msg['Subject'] = f"Contrôle stocks {label_dates}"
@@ -1524,6 +1542,11 @@ def envoyer_email_pdf(pdf_ecarts, pdf_stock_bas, pdf_a_deloter, date_j1, nb_ecar
             corps += (f"  Stocks insuffisant Drive - {date_label} "
                       f"(stock J ≤ {SEUIL_STOCK_BAS} après ventes du jour et du lendemain) : "
                       f"{nb_stock_bas} produit{'s' if nb_stock_bas > 1 else ''}\n\n")
+        if pdf_reserve:
+            date_label = (date_courante or date_j1).strftime('%d/%m/%Y')
+            corps += (f"  Stocks insuffisant Drive - Réserve LGV - {date_label} "
+                      f"(classeur {CLASSEUR_LGV}, à aller chercher en réserve) : "
+                      f"{nb_reserve} produit{'s' if nb_reserve > 1 else ''}\n\n")
         if pdf_a_deloter:
             date_label = (date_courante or date_j1).strftime('%d/%m/%Y')
             corps += (f"  Articles à deloter - {date_label} : {nb_a_deloter} produit"
@@ -1531,7 +1554,7 @@ def envoyer_email_pdf(pdf_ecarts, pdf_stock_bas, pdf_a_deloter, date_j1, nb_ecar
         corps += "Détail en pièce(s) jointe(s)."
         msg.attach(MIMEText(corps, 'plain', 'utf-8'))
 
-        for pdf_path in (pdf_ecarts, pdf_stock_bas, pdf_a_deloter):
+        for pdf_path in (pdf_ecarts, pdf_reserve, pdf_stock_bas, pdf_a_deloter):
             if not pdf_path:
                 continue
             with open(pdf_path, 'rb') as f:
@@ -1843,12 +1866,20 @@ def main():
 
     date_courante = date.today()
     nom_pdf_stock_bas = None
+    nom_pdf_reserve = None
     nom_pdf_a_deloter = None
+    # Stocks insuffisants séparés : produits à aller chercher en réserve
+    # (classeur DRIVE LGV) d'un côté, le reste de l'autre.
+    stock_bas_reserve, stock_bas_reste = separer_reserve_lgv(stock_bas, classeurs_stock)
     if stock_bas or a_deloter:
         vms_map = calculer_vms([r[0] for r in stock_bas] + [r[0] for r in a_deloter], date_courante)
-        if stock_bas:
+        if stock_bas_reserve:
+            print("\nGénération PDF stocks insuffisants (réserve LGV) …")
+            nom_pdf_reserve = generer_pdf_stock_insuffisant(stock_bas_reserve, date_courante, vms_map,
+                                                            prevision_stock_bas, reserve=True)
+        if stock_bas_reste:
             print("\nGénération PDF stocks insuffisants …")
-            nom_pdf_stock_bas = generer_pdf_stock_insuffisant(stock_bas, date_courante, vms_map,
+            nom_pdf_stock_bas = generer_pdf_stock_insuffisant(stock_bas_reste, date_courante, vms_map,
                                                               prevision_stock_bas)
         if a_deloter:
             print("\nGénération PDF articles à déloter …")
@@ -1907,10 +1938,12 @@ def main():
                     envoyer_email_lgv(nom_pdf_lgv, len(a_commander_lgv), semaine_suivante,
                                       nb_promo, semaines_promo)
 
-    if nom_pdf_ecarts or nom_pdf_stock_bas or nom_pdf_a_deloter:
+    if nom_pdf_ecarts or nom_pdf_stock_bas or nom_pdf_reserve or nom_pdf_a_deloter:
         print("\nEnvoi email …")
         envoyer_email_pdf(nom_pdf_ecarts, nom_pdf_stock_bas, nom_pdf_a_deloter, date_j1, nb_ecart,
-                          manquant, surplus, len(stock_bas), len(a_deloter), date_debut, date_courante)
+                          manquant, surplus, len(stock_bas_reste), len(a_deloter), date_debut,
+                          date_courante, pdf_reserve=nom_pdf_reserve,
+                          nb_reserve=len(stock_bas_reserve))
 
 
 # ─────────────────────────────────────────────────────────────────

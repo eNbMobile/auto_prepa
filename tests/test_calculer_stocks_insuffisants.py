@@ -76,5 +76,14 @@ class TestCalcul(unittest.TestCase):
         self.assertEqual(rows[0][4], -2.0)
 
 
+class TestSeparerReserveLgv(unittest.TestCase):
+    def test_lgv_d_un_cote_reste_de_l_autre_ordre_conserve(self):
+        rows = [("3", 1), ("1", 0), ("2", 2), ("4", 1)]
+        classeurs = {"1": "**DRIVE LGV**", "2": "Drive Epicerie", "4": "drive lgv"}
+        reserve, reste = csi.cs.separer_reserve_lgv(rows, classeurs)
+        self.assertEqual([r[0] for r in reserve], ["1", "4"])
+        self.assertEqual([r[0] for r in reste], ["3", "2"])
+
+
 if __name__ == "__main__":
     unittest.main()
