@@ -2988,21 +2988,28 @@ def _traiter_commande_pdf(drive_svc, gmail_svc, sheets_svc, pdf, dossier_jj_mm, 
         _envoyer_email_anomalie_bon(gmail_svc, order_num, lignes_invalides)
 
     contenu_anticipation = ""
-    if os.path.exists(anticipation_dst) and os.path.getsize(anticipation_dst) > 0:
+    anticipation_a_traiter = os.path.exists(anticipation_dst) and os.path.getsize(anticipation_dst) > 0
+    if anticipation_a_traiter:
         with open(anticipation_dst, encoding="utf-8") as _f:
             contenu_anticipation = _f.read()
-        if _trop_tard_pour_anticipation_jour(dossier_jj_mm, dossier_mm_aaaa,
-                                             RECEPTION_EMAIL_COMMANDE.get(order_num)):
-            print(f"    Anticipation du {dossier_jj_mm} ignoree pour la cde {order_num} : "
-                  f"arrivee apres l'heure limite du jour (anticipation du matin deja partie).")
-        else:
-            archiver_anticipation_drive(drive_svc, anticipation_dst, dossier_jj_mm, dossier_mm_aaaa,
-                                        ecraser=regeneration)
-            declencher_assemblage_anticipation(order_num, dossier_jj_mm, dossier_mm_aaaa,
-                                               regenerer=regeneration)
-            _alerter_si_arrivee_pendant_envoi_matin(
-                gmail_svc, order_num, contenu_anticipation, dossier_jj_mm, dossier_mm_aaaa,
-                RECEPTION_EMAIL_COMMANDE.get(order_num))
+
+    # Garde-fou commun aux deux cas ci-dessous (nouvelle anticipation comme
+    # retrait d'une anticipation devenue caduque apres regeneration) : passe
+    # l'heure limite du jour, declencher_assemblage_anticipation (donc le
+    # workflow anticipation_assemble.yml) ne servirait a rien, dans un sens
+    # comme dans l'autre.
+    if _trop_tard_pour_anticipation_jour(dossier_jj_mm, dossier_mm_aaaa,
+                                         RECEPTION_EMAIL_COMMANDE.get(order_num)):
+        print(f"    Anticipation du {dossier_jj_mm} ignoree pour la cde {order_num} : "
+              f"arrivee apres l'heure limite du jour (anticipation du matin deja partie).")
+    elif anticipation_a_traiter:
+        archiver_anticipation_drive(drive_svc, anticipation_dst, dossier_jj_mm, dossier_mm_aaaa,
+                                    ecraser=regeneration)
+        declencher_assemblage_anticipation(order_num, dossier_jj_mm, dossier_mm_aaaa,
+                                           regenerer=regeneration)
+        _alerter_si_arrivee_pendant_envoi_matin(
+            gmail_svc, order_num, contenu_anticipation, dossier_jj_mm, dossier_mm_aaaa,
+            RECEPTION_EMAIL_COMMANDE.get(order_num))
     elif regeneration:
         supprimer_anticipation_commande_drive(drive_svc, order_num, dossier_jj_mm, dossier_mm_aaaa)
         declencher_assemblage_anticipation(order_num, dossier_jj_mm, dossier_mm_aaaa,
