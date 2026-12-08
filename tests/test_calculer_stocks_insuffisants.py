@@ -71,6 +71,24 @@ class TestCalcul(unittest.TestCase):
                          [("1", 4.0, 3, 1.0), ("3", 0.0, 0, 0.0)])
         self.assertEqual(rows[0][7], "Lib 1")
 
+    def test_produits_en_classeur_exclus(self):
+        stock = {"1": 0.0, "2": 0.0, "3": 0.0, "4": 0.0}
+        classeurs = {"1": "DRIVE EPICERIE", "2": "**DRIVE S49 NOEL**",
+                     "3": "DRIVE CARTE U DECEMBRE", "4": "DRIVE FRAIS"}
+        rows = csi.calculer_stock_insuffisant(stock, classeurs, [{}], None, {})
+        self.assertEqual([r[0] for r in rows], ["4"])
+
+    def test_reserve_au_moins_une_vms(self):
+        stock = {"1": 10.0, "2": 10.0, "3": 10.0, "4": 10.0}
+        classeurs = {"1": "DRIVE LGV", "2": "DRIVE STOCK MAGASIN",
+                     "3": "DRIVE LGV", "4": "DRIVE FRAIS"}
+        vms = {"1": 8.0, "2": 7.0, "3": 6.0, "4": 20.0}
+        rows = csi.calculer_stock_insuffisant(stock, classeurs, [{"1": 3, "2": 3}], None, {},
+                                              vms_reserve=vms)
+        # 1 : restant 7 < VMS 8 ; 2 : restant 7 = VMS 7 (suffisant) ;
+        # 3 : 10 >= 6 ; 4 : hors réserve, seul le seuil compte.
+        self.assertEqual([r[0] for r in rows], ["1"])
+
     def test_rupture_negative_conservee(self):
         rows = csi.calculer_stock_insuffisant({"1": 0.0}, {}, [{"1": 2}], None, {})
         self.assertEqual(rows[0][4], -2.0)

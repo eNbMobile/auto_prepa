@@ -40,6 +40,15 @@ CLASSEUR_LGV        = "DRIVE LGV"               # idem, pour l'alerte "LGV à co
 CLASSEUR_STOCK_MAG  = "DRIVE STOCK MAGASIN"     # idem, produits en réserve avec LGV
 CLASSEURS_RESERVE   = (CLASSEUR_LGV, CLASSEUR_STOCK_MAG)  # PDF stocks insuffisants « réserve »
 CLASSEUR_A_ENLEVER  = "** DRIVE PRODUIT A ENLEVER **"  # idem, exclu des stocks insuffisants
+# Produits « en classeur » (réapprovisionnés par classeur de commande) :
+# exclus des stocks insuffisants. Comparés normalisés, plus tous les
+# classeurs de semaine « DRIVE S<n°> … » et « DRIVE CARTE U <mois> ».
+CLASSEURS_CDE = ("DRIVE EPICERIE", "DRIVE DPH", "DRIVE LIQUIDES",
+                 "DRIVE ANIMAUX", "DRIVE PALETTE COMPLETE")
+_RE_CLASSEUR_SEMAINE = re.compile(r"^DRIVE (S\d+|CARTE U)\b")
+# Produits en réserve (DRIVE LGV / DRIVE STOCK MAGASIN) : stock insuffisant
+# dès que le stock restant est sous COEFF_VMS_RESERVE × VMS.
+COEFF_VMS_RESERVE = 1
 
 # Fichier promo (Drive : GITHUB/PROMOS/PROMOS.xlsx) : un bloc de gencods par
 # semaine de promo, la 1re ligne du bloc portant le thème "SXX ..." après les
@@ -60,6 +69,27 @@ def _normaliser_classeur(texte):
     d = unicodedata.normalize('NFD', (texte or '').strip().upper())
     sans_accents = ''.join(c for c in d if unicodedata.category(c) != 'Mn')
     return sans_accents.replace('*', '').strip()
+
+
+def est_classeur_cde(classeur):
+    """Vrai pour un produit « en classeur » : DRIVE EPICERIE / DPH / LIQUIDES /
+    ANIMAUX / PALETTE COMPLETE et les classeurs « DRIVE Snn … » et
+    « DRIVE CARTE U … »."""
+    n = _normaliser_classeur(classeur)
+    return n in CLASSEURS_CDE or bool(_RE_CLASSEUR_SEMAINE.match(n))
+
+
+def est_classeur_reserve(classeur):
+    """Vrai pour les classeurs DRIVE LGV et DRIVE STOCK MAGASIN."""
+    return _normaliser_classeur(classeur) in {_normaliser_classeur(c) for c in CLASSEURS_RESERVE}
+
+
+def est_stock_insuffisant(restant, classeur, vms=0.0):
+    """Stock restant insuffisant : <= SEUIL_STOCK_BAS, ou, pour un produit en
+    réserve (DRIVE LGV / DRIVE STOCK MAGASIN), < COEFF_VMS_RESERVE × VMS."""
+    if restant <= SEUIL_STOCK_BAS:
+        return True
+    return est_classeur_reserve(classeur) and restant < COEFF_VMS_RESERVE * (vms or 0.0)
 
 
 def separer_reserve(rows, classeurs):
@@ -1547,7 +1577,8 @@ def envoyer_email_pdf(pdf_ecarts, pdf_stock_bas, pdf_a_deloter, date_j1, nb_ecar
         if pdf_reserve:
             date_label = (date_courante or date_j1).strftime('%d/%m/%Y')
             corps += (f"  Stocks insuffisant Drive - Réserve - {date_label} "
-                      f"(classeurs {' et '.join(CLASSEURS_RESERVE)}, à aller chercher en réserve) : "
+                      f"(classeurs {' et '.join(CLASSEURS_RESERVE)}, à aller chercher en réserve, "
+                      f"stock J ≤ {SEUIL_STOCK_BAS} ou < {COEFF_VMS_RESERVE}×VMS) : "
                       f"{nb_reserve} produit{'s' if nb_reserve > 1 else ''}\n\n")
         if pdf_a_deloter:
             date_label = (date_courante or date_j1).strftime('%d/%m/%Y')
@@ -1769,6 +1800,12 @@ def main():
     a_deloter  = []
     prevision_stock_bas = {}  # gencod -> (ventes prévisionnelles, stock restant après ventes)
 
+    # VMS des produits en réserve (DRIVE LGV / DRIVE STOCK MAGASIN) : leur
+    # stock restant doit couvrir au moins COEFF_VMS_RESERVE × VMS.
+    gencods_reserve = [g for g in sorted(tous) if g in stock_j
+                       and est_classeur_reserve(classeurs_stock.get(g, ''))]
+    vms_reserve = calculer_vms(gencods_reserve, date.today()) if gencods_reserve else {}
+
     sans_classeur = 0
     for gencod in sorted(tous):
         # Articles sans classeur (colonne « Classeur » vide dans le stock J,
@@ -1805,10 +1842,13 @@ def main():
 
         ventes_prev_gencod = sum(vp.get(gencod, 0) for vp in ventes_prevision)
         restant_prevision = s_j - ventes_prev_gencod
-        if present_j and restant_prevision <= SEUIL_STOCK_BAS:
-            classeur = classeurs_stock.get(gencod, '')
+        classeur = classeurs_stock.get(gencod, '')
+        if present_j and est_stock_insuffisant(restant_prevision, classeur,
+                                               vms_reserve.get(gencod, 0.0)):
             if _normaliser_classeur(classeur) == _normaliser_classeur(CLASSEUR_A_ENLEVER):
                 pass  # produit à enlever du catalogue, exclu des stocks insuffisants
+            elif est_classeur_cde(classeur):
+                pass  # produit en classeur (commande par classeur), exclu
             elif _normaliser_classeur(classeur) == _normaliser_classeur(CLASSEUR_DELOTAGE):
                 a_deloter.append(row)
             else:
@@ -1874,7 +1914,9 @@ def main():
     # (classeurs DRIVE LGV et DRIVE STOCK MAGASIN) d'un côté, le reste de l'autre.
     stock_bas_reserve, stock_bas_reste = separer_reserve(stock_bas, classeurs_stock)
     if stock_bas or a_deloter:
-        vms_map = calculer_vms([r[0] for r in stock_bas] + [r[0] for r in a_deloter], date_courante)
+        vms_map = calculer_vms([r[0] for r in stock_bas if r[0] not in vms_reserve]
+                               + [r[0] for r in a_deloter], date_courante)
+        vms_map.update(vms_reserve)
         if stock_bas_reserve:
             print("\nGénération PDF stocks insuffisants (réserve) …")
             nom_pdf_reserve = generer_pdf_stock_insuffisant(stock_bas_reserve, date_courante, vms_map,
