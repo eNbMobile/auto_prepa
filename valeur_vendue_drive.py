@@ -39,12 +39,11 @@ ONGLET = "RÉALISATION"
 TITRE_TABLEAU = "VALEUR VENDUE DRIVE"
 TITRE_TABLEAU_CLASSEURS = "VALEUR VENDUE DRIVE CLASSEURS CDE"
 
-# Classeurs retenus pour le tableau « CLASSEURS CDE » (comparés normalisés :
-# majuscules, sans accents ni astérisques), plus tous les classeurs de
-# semaine « DRIVE S<n°> … » et tous les « DRIVE CARTE U <mois> ».
-CLASSEURS_CDE = ("DRIVE EPICERIE", "DRIVE DPH", "DRIVE LIQUIDES",
-                 "DRIVE ANIMAUX", "DRIVE PALETTE COMPLETE")
-_RE_CLASSEUR_SEMAINE = re.compile(r"^DRIVE (S\d+|CARTE U)\b")
+# Classeurs retenus pour le tableau « CLASSEURS CDE » : voir
+# cs.est_classeur_cde (DRIVE EPICERIE, DPH, LIQUIDES, ANIMAUX, PALETTE
+# COMPLETE, « DRIVE S<n°> … » et « DRIVE CARTE U <mois> »).
+CLASSEURS_CDE = cs.CLASSEURS_CDE
+est_classeur_cde = cs.est_classeur_cde
 
 # Tableau modèle (CA MAGASIN, A..H) et tableau cible (K..R), lignes 58 à 113.
 COLS_MODELE = ["A", "B", "C", "D", "E", "F", "G", "H"]
@@ -111,13 +110,6 @@ def calculer_valeur_vendue(ventes, prix):
             continue
         total += qty * p
     return round(total, 2), sorted(sans_prix)
-
-
-def est_classeur_cde(classeur):
-    """Vrai pour DRIVE EPICERIE / DPH / LIQUIDES / ANIMAUX / PALETTE COMPLETE
-    et les classeurs « DRIVE Snn … » et « DRIVE CARTE U … »."""
-    n = cs._normaliser_classeur(classeur)
-    return n in CLASSEURS_CDE or bool(_RE_CLASSEUR_SEMAINE.match(n))
 
 
 def filtrer_classeurs_cde(ventes, classeurs):

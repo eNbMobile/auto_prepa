@@ -6,9 +6,12 @@ jours (BDC du Drive, mêmes règles que generer_ventes : commandes annulées
 écartées, gencods R1 uniquement).
 
 Un produit est en stock insuffisant si le stock restant est <=
-SEUIL_STOCK_BAS, comme dans le contrôle de stocks : les produits du
-classeur « PRODUIT A ENLEVER » sont exclus, ceux du classeur « DÉLOTAGE »
-aussi (traités par le délotage). Deux PDF (même format que le PDF « Stocks
+SEUIL_STOCK_BAS ou, pour les produits en réserve (classeurs « DRIVE LGV » et
+« DRIVE STOCK MAGASIN »), inférieur à 1×VMS, comme dans le contrôle de
+stocks : les produits du classeur « PRODUIT A ENLEVER » sont exclus, ceux du
+classeur « DÉLOTAGE » aussi (traités par le délotage), ainsi que les
+produits en classeur de commande (DRIVE EPICERIE, DPH, LIQUIDES, ANIMAUX,
+PALETTE COMPLETE, « DRIVE Snn … », « DRIVE CARTE U … »). Deux PDF (même format que le PDF « Stocks
 insuffisant Drive » du contrôle, triés selon le chemin de préparation) : les
 produits à aller chercher en réserve (classeurs « DRIVE LGV » et « DRIVE
 STOCK MAGASIN ») d'un côté, le
@@ -145,10 +148,14 @@ def ventes_archivees(d):
         return None
 
 
-def calculer_stock_insuffisant(stock_j1, classeurs, ventes_jours, gencods_r1, libelles):
+def calculer_stock_insuffisant(stock_j1, classeurs, ventes_jours, gencods_r1, libelles,
+                               vms_reserve=None):
     """Lignes (format _construire_pdf_tableau : gencod, s_j1, ventes, 0,
     restant, 0, '', libellé) des gencods R1 présents au J1 dont le stock
-    restant après les ventes est <= SEUIL_STOCK_BAS."""
+    restant après les ventes est insuffisant (cs.est_stock_insuffisant :
+    <= SEUIL_STOCK_BAS, ou < 1×VMS pour les produits en réserve ; VMS lues
+    dans vms_reserve). Produits en classeur de commande exclus."""
+    vms_reserve = vms_reserve or {}
     enlever  = cs._normaliser_classeur(cs.CLASSEUR_A_ENLEVER)
     delotage = cs._normaliser_classeur(cs.CLASSEUR_DELOTAGE)
     rows = []
@@ -156,11 +163,11 @@ def calculer_stock_insuffisant(stock_j1, classeurs, ventes_jours, gencods_r1, li
         if gencods_r1 is not None and g not in gencods_r1:
             continue
         classeur = cs._normaliser_classeur(classeurs.get(g, ''))
-        if classeur in (enlever, delotage):
+        if classeur in (enlever, delotage) or cs.est_classeur_cde(classeur):
             continue
         vendu = sum(v.get(g, 0) for v in ventes_jours)
         restant = stock_j1[g] - vendu
-        if restant <= cs.SEUIL_STOCK_BAS:
+        if cs.est_stock_insuffisant(restant, classeur, vms_reserve.get(g, 0.0)):
             rows.append((g, stock_j1[g], vendu, 0, restant, 0, '', libelles.get(g, '')))
     return rows
 
@@ -183,7 +190,8 @@ def envoyer_par_mail(chemins, dates_txt, nom_j1, nb, nb_reserve=0):
     msg['Subject'] = f"Stocks insuffisant Drive - ventes du {dates_txt} — {nb} produit{pluriel}"
     nb_reste = nb - nb_reserve
     corps = (f"Stocks insuffisant Drive - {nom_j1} - ventes du {dates_txt}\n\n"
-             f"  {nb} produit{pluriel} (stock restant ≤ {cs.SEUIL_STOCK_BAS})\n"
+             f"  {nb} produit{pluriel} (stock restant ≤ {cs.SEUIL_STOCK_BAS}, ou < "
+             f"{cs.COEFF_VMS_RESERVE}×VMS en réserve ; produits en classeur exclus)\n"
              f"    - à aller chercher en réserve (classeurs {' et '.join(cs.CLASSEURS_RESERVE)}) : {nb_reserve}\n"
              f"    - autres : {nb_reste}\n\n"
              f"Détail en pièce(s) jointe(s).")
@@ -254,9 +262,15 @@ def main():
             libelles.setdefault(g, lib)
     libelles.update(cs.charger_libelles_dict())
 
+    gencods_r1 = cs.charger_gencods_r1()
+    gencods_reserve = [g for g in sorted(stock_j1)
+                       if (gencods_r1 is None or g in gencods_r1)
+                       and cs.est_classeur_reserve(classeurs.get(g, ''))]
+    vms_reserve = cs.calculer_vms(gencods_reserve, date.today()) if gencods_reserve else {}
     rows = calculer_stock_insuffisant(stock_j1, classeurs, ventes_jours,
-                                      cs.charger_gencods_r1(), libelles)
-    print(f"\n{len(rows)} produit(s) en stock insuffisant (restant <= {cs.SEUIL_STOCK_BAS}).")
+                                      gencods_r1, libelles, vms_reserve)
+    print(f"\n{len(rows)} produit(s) en stock insuffisant (restant <= {cs.SEUIL_STOCK_BAS}, "
+          f"ou < {cs.COEFF_VMS_RESERVE}×VMS en réserve).")
     if not rows:
         print("Aucun stock insuffisant : pas de PDF.")
         publier_mobudrive(f_j1)
@@ -265,7 +279,8 @@ def main():
     rows.sort(key=cs.cle_tri_chemin_prepa(cs.charger_adresses_magasin(),
                                           cs.charger_gencod_nomenclatures(),
                                           cs.charger_ordre_chemin_prepa()))
-    vms_map = cs.calculer_vms([r[0] for r in rows], date.today())
+    vms_map = cs.calculer_vms([r[0] for r in rows if r[0] not in vms_reserve], date.today())
+    vms_map.update(vms_reserve)
 
     dates_txt = texte_jours(jours)
     suffixe = (f"{jours[0].strftime('%Y%m%d')}_au_{jours[-1].strftime('%Y%m%d')}"
