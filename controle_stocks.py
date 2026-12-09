@@ -50,8 +50,9 @@ _RE_CLASSEUR_SEMAINE = re.compile(r"^DRIVE (S\d+|CARTE U)\b")
 # Produits en réserve (DRIVE LGV / DRIVE STOCK MAGASIN) : stock insuffisant
 # dès que le stock restant est sous COEFF_VMS_RESERVE × VMS.
 COEFF_VMS_RESERVE = 0.8
-# Produits toujours ignorés dans les stocks insuffisants de la réserve.
-GENCODS_IGNORES_RESERVE = {
+# Produits toujours ignorés dans les stocks insuffisants (quel que soit leur
+# classeur) ; ils restent dans le contrôle des écarts.
+GENCODS_IGNORES_STOCK_INSUFFISANT = {
     "3274080001005",  # Eau de source Cristaline 6×1,5L
 }
 
@@ -92,8 +93,8 @@ def est_classeur_reserve(classeur):
 def est_stock_insuffisant(restant, classeur, vms=0.0, gencod=None):
     """Stock restant insuffisant : <= SEUIL_STOCK_BAS, ou, pour un produit en
     réserve (DRIVE LGV / DRIVE STOCK MAGASIN), < COEFF_VMS_RESERVE × VMS.
-    Les gencods de GENCODS_IGNORES_RESERVE en réserve ne le sont jamais."""
-    if gencod in GENCODS_IGNORES_RESERVE and est_classeur_reserve(classeur):
+    Les gencods de GENCODS_IGNORES_STOCK_INSUFFISANT ne le sont jamais."""
+    if gencod in GENCODS_IGNORES_STOCK_INSUFFISANT:
         return False
     if restant <= SEUIL_STOCK_BAS:
         return True
