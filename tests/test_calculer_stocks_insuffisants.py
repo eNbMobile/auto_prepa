@@ -90,10 +90,12 @@ class TestCalcul(unittest.TestCase):
         # 3 : 10 >= 0,8×6 ; 4 : hors réserve, seul le seuil compte.
         self.assertEqual([r[0] for r in rows], ["1"])
 
-    def test_cristaline_6x1_5l_ignoree_en_reserve(self):
-        rows = csi.calculer_stock_insuffisant({"3274080001005": 0.0}, {"3274080001005": "DRIVE LGV"},
-                                              [{}], None, {}, vms_reserve={"3274080001005": 50.0})
-        self.assertEqual(rows, [])
+    def test_cristaline_6x1_5l_toujours_ignoree(self):
+        for classeur in ("DRIVE STOCK MAGASIN", "DRIVE LGV", "DRIVE LIQUIDES"):
+            rows = csi.calculer_stock_insuffisant({"3274080001005": 0.0},
+                                                  {"3274080001005": classeur}, [{}], None, {},
+                                                  vms_reserve={"3274080001005": 50.0})
+            self.assertEqual(rows, [], classeur)
 
     def test_rupture_negative_conservee(self):
         rows = csi.calculer_stock_insuffisant({"1": 0.0}, {"1": "DRIVE EPICERIE"}, [{"1": 2}],

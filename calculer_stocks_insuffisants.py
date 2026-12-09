@@ -8,7 +8,7 @@ jours (BDC du Drive, mêmes règles que generer_ventes : commandes annulées
 Un produit est en stock insuffisant si le stock restant est <=
 SEUIL_STOCK_BAS ou, pour les produits en réserve (classeurs « DRIVE LGV » et
 « DRIVE STOCK MAGASIN »), inférieur à 0,8×VMS (Cristaline 6×1,5L
-toujours ignorée en réserve), comme dans le contrôle de
+toujours ignorée), comme dans le contrôle de
 stocks : les produits du classeur « PRODUIT A ENLEVER » sont exclus, ceux du
 classeur « DÉLOTAGE » aussi (traités par le délotage). Seuls sont retenus
 les produits en réserve et ceux en classeur de commande (DRIVE EPICERIE, DPH,
