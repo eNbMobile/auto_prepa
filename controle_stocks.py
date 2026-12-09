@@ -49,7 +49,11 @@ CLASSEURS_CDE = ("DRIVE EPICERIE", "DRIVE DPH", "DRIVE LIQUIDES",
 _RE_CLASSEUR_SEMAINE = re.compile(r"^DRIVE (S\d+|CARTE U)\b")
 # Produits en réserve (DRIVE LGV / DRIVE STOCK MAGASIN) : stock insuffisant
 # dès que le stock restant est sous COEFF_VMS_RESERVE × VMS.
-COEFF_VMS_RESERVE = 1
+COEFF_VMS_RESERVE = 0.8
+# Produits toujours ignorés dans les stocks insuffisants de la réserve.
+GENCODS_IGNORES_RESERVE = {
+    "3274080001005",  # Eau de source Cristaline 6×1,5L
+}
 
 # Fichier promo (Drive : GITHUB/PROMOS/PROMOS.xlsx) : un bloc de gencods par
 # semaine de promo, la 1re ligne du bloc portant le thème "SXX ..." après les
@@ -85,9 +89,12 @@ def est_classeur_reserve(classeur):
     return _normaliser_classeur(classeur) in {_normaliser_classeur(c) for c in CLASSEURS_RESERVE}
 
 
-def est_stock_insuffisant(restant, classeur, vms=0.0):
+def est_stock_insuffisant(restant, classeur, vms=0.0, gencod=None):
     """Stock restant insuffisant : <= SEUIL_STOCK_BAS, ou, pour un produit en
-    réserve (DRIVE LGV / DRIVE STOCK MAGASIN), < COEFF_VMS_RESERVE × VMS."""
+    réserve (DRIVE LGV / DRIVE STOCK MAGASIN), < COEFF_VMS_RESERVE × VMS.
+    Les gencods de GENCODS_IGNORES_RESERVE en réserve ne le sont jamais."""
+    if gencod in GENCODS_IGNORES_RESERVE and est_classeur_reserve(classeur):
+        return False
     if restant <= SEUIL_STOCK_BAS:
         return True
     return est_classeur_reserve(classeur) and restant < COEFF_VMS_RESERVE * (vms or 0.0)
@@ -1845,7 +1852,7 @@ def main():
         restant_prevision = s_j - ventes_prev_gencod
         classeur = classeurs_stock.get(gencod, '')
         if present_j and est_stock_insuffisant(restant_prevision, classeur,
-                                               vms_reserve.get(gencod, 0.0)):
+                                               vms_reserve.get(gencod, 0.0), gencod):
             if _normaliser_classeur(classeur) == _normaliser_classeur(CLASSEUR_A_ENLEVER):
                 pass  # produit à enlever du catalogue, exclu des stocks insuffisants
             elif _normaliser_classeur(classeur) == _normaliser_classeur(CLASSEUR_DELOTAGE):

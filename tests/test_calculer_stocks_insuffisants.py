@@ -83,12 +83,17 @@ class TestCalcul(unittest.TestCase):
         stock = {"1": 10.0, "2": 10.0, "3": 10.0, "4": 10.0}
         classeurs = {"1": "DRIVE LGV", "2": "DRIVE STOCK MAGASIN",
                      "3": "DRIVE LGV", "4": "DRIVE FRAIS"}
-        vms = {"1": 8.0, "2": 7.0, "3": 6.0, "4": 20.0}
+        vms = {"1": 10.0, "2": 8.75, "3": 6.0, "4": 20.0}
         rows = csi.calculer_stock_insuffisant(stock, classeurs, [{"1": 3, "2": 3}], None, {},
                                               vms_reserve=vms)
-        # 1 : restant 7 < VMS 8 ; 2 : restant 7 = VMS 7 (suffisant) ;
-        # 3 : 10 >= 6 ; 4 : hors réserve, seul le seuil compte.
+        # 1 : restant 7 < 0,8×10 ; 2 : restant 7 = 0,8×8,75 (suffisant) ;
+        # 3 : 10 >= 0,8×6 ; 4 : hors réserve, seul le seuil compte.
         self.assertEqual([r[0] for r in rows], ["1"])
+
+    def test_cristaline_6x1_5l_ignoree_en_reserve(self):
+        rows = csi.calculer_stock_insuffisant({"3274080001005": 0.0}, {"3274080001005": "DRIVE LGV"},
+                                              [{}], None, {}, vms_reserve={"3274080001005": 50.0})
+        self.assertEqual(rows, [])
 
     def test_rupture_negative_conservee(self):
         rows = csi.calculer_stock_insuffisant({"1": 0.0}, {"1": "DRIVE EPICERIE"}, [{"1": 2}],
