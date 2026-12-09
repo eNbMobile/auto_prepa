@@ -1848,10 +1848,10 @@ def main():
                                                vms_reserve.get(gencod, 0.0)):
             if _normaliser_classeur(classeur) == _normaliser_classeur(CLASSEUR_A_ENLEVER):
                 pass  # produit à enlever du catalogue, exclu des stocks insuffisants
-            elif not (est_classeur_cde(classeur) or est_classeur_reserve(classeur)):
-                pass  # produit pas en classeur de commande ni en réserve, exclu
             elif _normaliser_classeur(classeur) == _normaliser_classeur(CLASSEUR_DELOTAGE):
                 a_deloter.append(row)
+            elif not (est_classeur_cde(classeur) or est_classeur_reserve(classeur)):
+                pass  # produit pas en classeur de commande ni en réserve, exclu
             else:
                 stock_bas.append(row)
                 prevision_stock_bas[gencod] = (ventes_prev_gencod, restant_prevision)
