@@ -7,7 +7,8 @@ jours (BDC du Drive, mêmes règles que generer_ventes : commandes annulées
 
 Un produit est en stock insuffisant si le stock restant est <=
 SEUIL_STOCK_BAS ou, pour les produits en réserve (classeurs « DRIVE LGV » et
-« DRIVE STOCK MAGASIN »), inférieur à 1×VMS, comme dans le contrôle de
+« DRIVE STOCK MAGASIN »), inférieur à 0,8×VMS (Cristaline 6×1,5L
+toujours ignorée en réserve), comme dans le contrôle de
 stocks : les produits du classeur « PRODUIT A ENLEVER » sont exclus, ceux du
 classeur « DÉLOTAGE » aussi (traités par le délotage). Seuls sont retenus
 les produits en réserve et ceux en classeur de commande (DRIVE EPICERIE, DPH,
@@ -154,7 +155,7 @@ def calculer_stock_insuffisant(stock_j1, classeurs, ventes_jours, gencods_r1, li
     """Lignes (format _construire_pdf_tableau : gencod, s_j1, ventes, 0,
     restant, 0, '', libellé) des gencods R1 présents au J1 dont le stock
     restant après les ventes est insuffisant (cs.est_stock_insuffisant :
-    <= SEUIL_STOCK_BAS, ou < 1×VMS pour les produits en réserve ; VMS lues
+    <= SEUIL_STOCK_BAS, ou < 0,8×VMS pour les produits en réserve ; VMS lues
     dans vms_reserve). Seuls les produits en réserve ou en classeur de
     commande sont retenus."""
     vms_reserve = vms_reserve or {}
@@ -170,7 +171,7 @@ def calculer_stock_insuffisant(stock_j1, classeurs, ventes_jours, gencods_r1, li
             continue
         vendu = sum(v.get(g, 0) for v in ventes_jours)
         restant = stock_j1[g] - vendu
-        if cs.est_stock_insuffisant(restant, classeur, vms_reserve.get(g, 0.0)):
+        if cs.est_stock_insuffisant(restant, classeur, vms_reserve.get(g, 0.0), g):
             rows.append((g, stock_j1[g], vendu, 0, restant, 0, '', libelles.get(g, '')))
     return rows
 
