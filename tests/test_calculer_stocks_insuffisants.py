@@ -63,7 +63,8 @@ class TestArchiveAJour(unittest.TestCase):
 class TestCalcul(unittest.TestCase):
     def test_restant_apres_ventes_cumulees(self):
         stock = {"1": 4.0, "2": 5.0, "3": 0.0, "4": 1.0, "5": 1.0, "6": 0.0}
-        classeurs = {"4": "** DRIVE PRODUIT A ENLEVER **", "5": "**DRIVE DÉLOTAGE**"}
+        classeurs = {"1": "DRIVE EPICERIE", "2": "DRIVE DPH", "3": "DRIVE LIQUIDES",
+                     "4": "** DRIVE PRODUIT A ENLEVER **", "5": "**DRIVE DÉLOTAGE**"}
         ventes = [{"1": 2, "2": 1}, {"1": 1, "7": 3}]
         rows = csi.calculer_stock_insuffisant(stock, classeurs, ventes,
                                               {"1", "2", "3", "4", "5", "7"}, {"1": "Lib 1"})
@@ -71,12 +72,12 @@ class TestCalcul(unittest.TestCase):
                          [("1", 4.0, 3, 1.0), ("3", 0.0, 0, 0.0)])
         self.assertEqual(rows[0][7], "Lib 1")
 
-    def test_produits_en_classeur_exclus(self):
-        stock = {"1": 0.0, "2": 0.0, "3": 0.0, "4": 0.0}
+    def test_produits_hors_classeur_exclus(self):
+        stock = {"1": 0.0, "2": 0.0, "3": 0.0, "4": 0.0, "5": 0.0, "6": 0.0}
         classeurs = {"1": "DRIVE EPICERIE", "2": "**DRIVE S49 NOEL**",
-                     "3": "DRIVE CARTE U DECEMBRE", "4": "DRIVE FRAIS"}
+                     "3": "DRIVE CARTE U DECEMBRE", "4": "DRIVE FRAIS", "5": "DRIVE LGV"}
         rows = csi.calculer_stock_insuffisant(stock, classeurs, [{}], None, {})
-        self.assertEqual([r[0] for r in rows], ["4"])
+        self.assertEqual([r[0] for r in rows], ["1", "2", "3", "5"])
 
     def test_reserve_au_moins_une_vms(self):
         stock = {"1": 10.0, "2": 10.0, "3": 10.0, "4": 10.0}
@@ -90,7 +91,8 @@ class TestCalcul(unittest.TestCase):
         self.assertEqual([r[0] for r in rows], ["1"])
 
     def test_rupture_negative_conservee(self):
-        rows = csi.calculer_stock_insuffisant({"1": 0.0}, {}, [{"1": 2}], None, {})
+        rows = csi.calculer_stock_insuffisant({"1": 0.0}, {"1": "DRIVE EPICERIE"}, [{"1": 2}],
+                                              None, {})
         self.assertEqual(rows[0][4], -2.0)
 
 

@@ -40,8 +40,9 @@ CLASSEUR_LGV        = "DRIVE LGV"               # idem, pour l'alerte "LGV à co
 CLASSEUR_STOCK_MAG  = "DRIVE STOCK MAGASIN"     # idem, produits en réserve avec LGV
 CLASSEURS_RESERVE   = (CLASSEUR_LGV, CLASSEUR_STOCK_MAG)  # PDF stocks insuffisants « réserve »
 CLASSEUR_A_ENLEVER  = "** DRIVE PRODUIT A ENLEVER **"  # idem, exclu des stocks insuffisants
-# Produits « en classeur » (réapprovisionnés par classeur de commande) :
-# exclus des stocks insuffisants. Comparés normalisés, plus tous les
+# Produits « en classeur » (réapprovisionnés par classeur de commande) : avec
+# les produits en réserve (CLASSEURS_RESERVE), seuls retenus dans les stocks
+# insuffisants (les produits des autres classeurs sont exclus). Comparés normalisés, plus tous les
 # classeurs de semaine « DRIVE S<n°> … » et « DRIVE CARTE U <mois> ».
 CLASSEURS_CDE = ("DRIVE EPICERIE", "DRIVE DPH", "DRIVE LIQUIDES",
                  "DRIVE ANIMAUX", "DRIVE PALETTE COMPLETE")
@@ -1847,8 +1848,8 @@ def main():
                                                vms_reserve.get(gencod, 0.0)):
             if _normaliser_classeur(classeur) == _normaliser_classeur(CLASSEUR_A_ENLEVER):
                 pass  # produit à enlever du catalogue, exclu des stocks insuffisants
-            elif est_classeur_cde(classeur):
-                pass  # produit en classeur (commande par classeur), exclu
+            elif not (est_classeur_cde(classeur) or est_classeur_reserve(classeur)):
+                pass  # produit pas en classeur de commande ni en réserve, exclu
             elif _normaliser_classeur(classeur) == _normaliser_classeur(CLASSEUR_DELOTAGE):
                 a_deloter.append(row)
             else:
