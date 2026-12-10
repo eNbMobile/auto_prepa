@@ -682,7 +682,8 @@ def _generer_pdf_rayons(produits_pdf, dossier_jj_mm, date_complete, ordre_chemin
             elements_total.append(PageBreak())
         elements_total.extend(_elements_rayon(produits_pdf[lettre], lettre, RAYONS_LETTRE[lettre]))
 
-    doc.build(elements_total)
+    from pied_de_page_pdf import canvas_pied_de_page
+    doc.build(elements_total, canvasmaker=canvas_pied_de_page(marge_gauche=5 * mm, marge_droite=5 * mm))
     print(f"  → {nom_pdf} ({len(produits_pdf)} rayon(s))")
     return nom_pdf
 

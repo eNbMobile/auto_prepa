@@ -1472,7 +1472,8 @@ def _construire_pdf_tableau(rows, titre_html, nom_pdf, complet=True, vms_map=Non
     table = Table(data, colWidths=col_widths, repeatRows=1)
     table.setStyle(style)
     elements.append(table)
-    doc.build(elements)
+    from pied_de_page_pdf import canvas_pied_de_page
+    doc.build(elements, canvasmaker=canvas_pied_de_page(marge_gauche=3*mm, marge_droite=3*mm))
     print(f"  → {nom_pdf} ({len(rows)} ligne(s))")
     return nom_pdf
 
