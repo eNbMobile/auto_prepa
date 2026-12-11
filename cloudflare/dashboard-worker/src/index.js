@@ -571,7 +571,7 @@ const PAGE = `<!doctype html>
     <section class="card">
       <h2>Manquants</h2>
       <p class="hint">PDF par rayon (ELDPH) des ruptures et substitutions du fichier déposé
-        dans GITHUB &gt; Manquants, et détail par préparateur.</p>
+        dans GITHUB &gt; Manquants.</p>
       <form data-workflow="manquants">
         <div class="fields">
           <button type="submit">Générer les manquants</button>
