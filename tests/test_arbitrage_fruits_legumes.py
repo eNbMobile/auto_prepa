@@ -54,6 +54,10 @@ class TestClassification(unittest.TestCase):
             "Joue de porc cuite et sauce échalote, BIGARD, France, barquette, 400g"),
             (None, None))
 
+    def test_fromage_au_piment_non_concerne(self):
+        self.assertEqual(afl.classifier_fruit_legume(
+            "Tomme de Brebis au Piment d'Espelette, Onetik"), (None, None))
+
     def test_boeuf_avec_oe_non_concerne(self):
         self.assertEqual(afl.classifier_fruit_legume("Bœuf carottes FRANCE"), (None, None))
 

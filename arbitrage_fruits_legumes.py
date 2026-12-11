@@ -106,6 +106,17 @@ VIANDE_SAUCE_MOTS = {
     "SAUCE", "SAUCES",
 }
 
+# Fromages : « Tomme de brebis au piment d'Espelette » contient un mot
+# légume mais est un fromage. Un libellé contenant un de ces mots n'est pas
+# concerné par l'arbitrage.
+FROMAGE_MOTS = {
+    "FROMAGE", "FROMAGES", "TOMME", "TOMMES", "BREBIS", "CHEVRE",
+    "CAMEMBERT", "BRIE", "ROQUEFORT", "EMMENTAL", "EMMENTHAL", "COMTE",
+    "BEAUFORT", "GRUYERE", "CANTAL", "SALERS", "REBLOCHON", "RACLETTE",
+    "MORBIER", "MUNSTER", "MAROILLES", "MIMOLETTE", "ABONDANCE", "OSSAU",
+    "IRATY", "PARMESAN", "PECORINO", "MOZZARELLA", "FETA", "GOUDA", "EDAM",
+}
+
 PAYS = {
     "FRANCE", "ESPAGNE", "ITALIE", "MAROC", "PORTUGAL", "PAYS-BAS",
     "HOLLANDE", "BELGIQUE", "ALLEMAGNE", "GRECE", "EGYPTE", "TUNISIE",
@@ -141,7 +152,7 @@ def classifier_fruit_legume(libelle):
     norm = _normaliser(libelle)
 
     if (any(re.search(p, norm) for p in _PHRASES_POISSONNERIE)
-            or set(re.findall(r"[A-Z]+", norm)) & (POISSONNERIE_MOTS | VIANDE_SAUCE_MOTS)):
+            or set(re.findall(r"[A-Z]+", norm)) & (POISSONNERIE_MOTS | VIANDE_SAUCE_MOTS | FROMAGE_MOTS)):
         return None, None
 
     est_legume_phrase = any(re.search(p, norm) for p in _PHRASES_LEGUMES)
