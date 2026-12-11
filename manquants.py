@@ -18,8 +18,8 @@ Le rayon vient de chemin_prepa_ramasse.csv (config Drive) : adresse magasin
 
 Archives dans MobUDrive_Config/Archives/manquants/MM_AAAA/ :
 manquants_JJ_MM.csv (fichier source tel quel) et
-manquants_preparateurs_JJ_MM.csv (détail par préparateur, tous rayons, avec
-un total de quantités et de CA par préparateur). Les noms des préparateurs ne sont jamais imprimés dans
+manquants_preparateurs_JJ_MM.csv (quantités et CA manquants par
+préparateur, tous rayons). Les noms des préparateurs ne sont jamais imprimés dans
 les logs ; les noms des clients ne sont pas lus.
 
 Usage : python3 manquants.py   (fichier du dossier GITHUB/Manquants, le plus récent s'il y en a plusieurs)
@@ -49,7 +49,7 @@ RAYONS_PDF = {
     "G": "Liquides",
     "J": "DPH",
 }
-# Libellé des autres lettres, pour le détail par préparateur (CSV).
+# Libellé des autres lettres (hors PDF).
 NOMS_RAYONS = dict(RAYONS_PDF, **{
     "A": "Réserve", "B": "Réserve", "C": "Réserve", "D": "Réserve", "E": "Réserve",
     "F": "Allée transversale ELDPH", "H": "Bazar", "I": "Allée centrale",
@@ -272,46 +272,29 @@ def nom_rayon(lettre):
 
 
 # ─────────────────────────────────────────────────────────────────
-# Détail par préparateur (CSV)
+# Totaux par préparateur (CSV)
 # ─────────────────────────────────────────────────────────────────
 
 def _decimal(v):
     return "" if v is None else f"{v:.2f}".replace(".", ",")
 
 
-def lignes_preparateurs(lignes, rayon_de):
-    """Lignes du CSV : détail (préparateur, EAN) trié par préparateur puis
-    quantité manquante décroissante, suivi d'une ligne TOTAL (quantités et
-    CA) par préparateur."""
-    detail = {}
+def lignes_preparateurs(lignes):
+    """Lignes du CSV : une ligne par préparateur (tous rayons) avec la
+    quantité manquante et le CA manquant, triées par nom."""
+    totaux = {}
     for ligne in lignes:
         manque = ligne["a_collecter"] - ligne["collectee"]
         if manque <= 0:
             continue
         prep = ligne["preparateur"] or "(sans préparateur)"
-        d = detail.setdefault((prep, ligne["ean"]), {
-            "libelle": ligne["libelle"], "prix": prix_unitaire(ligne), "qte": 0, "types": {}})
-        d["qte"] += manque
-        type_ = ligne["type"] or "Autre"
-        d["types"][type_] = d["types"].get(type_, 0) + manque
-
-    entete = ["Préparateur", "EAN", "Libellé", "Rayon", "Type", "Qté manquante",
-              "Prix unitaire", "CA"]
-    sortie = [entete]
-    for prep in sorted({k[0] for k in detail}):
-        items = sorted(((ean, d) for (p, ean), d in detail.items() if p == prep),
-                       key=lambda x: (-x[1]["qte"], x[1]["libelle"]))
-        qte_tot, ca_tot = 0, 0.0
-        for ean, d in items:
-            ca = d["prix"] * d["qte"] if d["prix"] is not None else None
-            qte_tot += d["qte"]
-            ca_tot += ca or 0
-            types = " / ".join(f"{t} {_qte(q)}" for t, q in sorted(d["types"].items())) \
-                if len(d["types"]) > 1 else next(iter(d["types"]))
-            sortie.append([prep, ean, d["libelle"], nom_rayon(rayon_produit(rayon_de, ean, d["libelle"])), types,
-                           _qte(d["qte"]), _decimal(d["prix"]), _decimal(ca)])
-        sortie.append([prep, "TOTAL", "", "", "", _qte(qte_tot), "", _decimal(ca_tot)])
-    return sortie
+        t = totaux.setdefault(prep, [0, 0.0])
+        t[0] += manque
+        prix = prix_unitaire(ligne)
+        if prix is not None:
+            t[1] += prix * manque
+    return [["Préparateur", "Qté manquante", "CA"]] + [
+        [prep, _qte(q), _decimal(ca)] for prep, (q, ca) in sorted(totaux.items())]
 
 
 def ecrire_csv(lignes_csv, chemin):
@@ -455,7 +438,7 @@ def construire(chemin_source, chemin_pdf, rayon_de, chemin_csv=None):
     print(f"  {sum(len(v) for v in rayons.values())} produit(s) manquant(s) ELDPH "
           f"sur {len(produits)} → {os.path.basename(chemin_pdf)}")
     if chemin_csv:
-        ecrire_csv(lignes_preparateurs(lignes, rayon_de), chemin_csv)
+        ecrire_csv(lignes_preparateurs(lignes), chemin_csv)
     return chemin_pdf
 
 

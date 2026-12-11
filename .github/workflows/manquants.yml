@@ -3,7 +3,7 @@ name: Manquants
 # Lancé à la main depuis les tableaux de bord wf / wf2 (carte « Manquants ») :
 # convertit le fichier substitutions_shortages_list_AAAAMMJJ (.csv ou .xlsx)
 # du dossier Drive GITHUB/Manquants en manquants_AAAAMMJJ.pdf (même dossier,
-# rayons ELDPH) et archive le détail par préparateur dans
+# rayons ELDPH) et archive les quantités et le CA par préparateur dans
 # MobUDrive_Config/Archives/manquants/MM_AAAA/manquants_preparateurs_JJ_MM.csv,
 # avec le fichier traité tel quel (manquants_JJ_MM.csv).
 on:

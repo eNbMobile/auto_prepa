@@ -55,14 +55,12 @@ class TestManquants(unittest.TestCase):
         self.assertNotIn("L", m.nom_rayon("J"))
 
     def test_preparateurs(self):
-        lignes = m.lignes_preparateurs(m.lire_manquants(self._fichier()), RAYONS.get)
-        totaux = {l[0]: l for l in lignes if l[1] == "TOTAL"}
-        self.assertEqual(set(totaux), {"PREP UN", "PREP DEUX"})  # casse unifiée
-        self.assertEqual(totaux["PREP UN"][5], "5")       # 2 + 2 + 1
-        self.assertEqual(totaux["PREP UN"][7], "14,00")    # 2×2 + 2×5 (cookie sans prix)
-        self.assertEqual(totaux["PREP DEUX"][5], "2")
-        self.assertEqual(totaux["PREP DEUX"][7], "12,00")  # 1×2 + 1×10
-        self.assertEqual(lignes[0][0], "Préparateur")
+        lignes = m.lignes_preparateurs(m.lire_manquants(self._fichier()))
+        self.assertEqual(lignes, [
+            ["Préparateur", "Qté manquante", "CA"],
+            ["PREP DEUX", "2", "12,00"],  # casse unifiée ; 1×2 + 1×10
+            ["PREP UN", "5", "14,00"],    # 2×2 + 2×5 (cookie sans prix)
+        ])
 
     def test_csv_excel(self):
         chemin = tempfile.NamedTemporaryFile(suffix=".csv", delete=False).name
