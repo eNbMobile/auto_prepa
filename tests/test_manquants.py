@@ -12,13 +12,15 @@ ENTETE = ("Numéro court;Client;Première Commande;Statut;Heure de remise;Ean;Li
           "Quantité collectée;Poids à collecter;Poids collecté;Type;Ean substituant ;"
           "Libellé substituant;Quantité substitution;Quantité rupture;Prix unitaire substituant")
 LIGNES = [
-    "A1;X;Non;À retirer;16h00;3000000000017;Produit A 200g;;Non;€10.00/kg;P;2;0;;;Substitution;1;B;2;;1",
-    "A2;Y;Non;À retirer;16h00;3000000000017;Produit A 200g;;Non;€10.00/kg;P;1;0;;;Rupture;;;;1;",
-    "A2;Y;Non;À retirer;16h00;3000000000024;Produit B Natur'&amp;Oui 85g;Promo;Non;€5.00;P;3;1;;;Rupture;;;;2;",
-    "A3;Z;Non;À retirer;16h00;2000000000008;Viande;;Non;€20.00/kg;P;1;0;0.5 kg;;Rupture;;;;1;",
-    "A3;Z;Non;À retirer;16h00;3000000000031;Complet;;Non;€1.00;P;2;2;;;Rupture;;;;;",
-    "A3;Z;Non;À retirer;16h00;3000000000048;Cookie x3;;Non;€13.34/kg;P;1;0;;;Rupture;;;;1;",
+    "A1;X;Non;À retirer;16h00;3000000000017;Produit A 200g;;Non;€10.00/kg;PREP UN;2;0;;;Substitution;1;B;2;;1",
+    "A2;Y;Non;À retirer;16h00;3000000000017;Produit A 200g;;Non;€10.00/kg;prep deux;1;0;;;Rupture;;;;1;",
+    "A2;Y;Non;À retirer;16h00;3000000000024;Produit B Natur'&amp;Oui 85g;Promo;Non;€5.00;PREP UN;3;1;;;Rupture;;;;2;",
+    "A3;Z;Non;À retirer;16h00;2000000000008;Viande;;Non;€20.00/kg;PREP DEUX;1;0;0.5 kg;;Rupture;;;;1;",
+    "A3;Z;Non;À retirer;16h00;3000000000031;Complet;;Non;€1.00;PREP UN;2;2;;;Rupture;;;;;",
+    "A3;Z;Non;À retirer;16h00;3000000000048;Cookie x3;;Non;€13.34/kg;PREP UN;1;0;;;Rupture;;;;1;",
 ]
+RAYONS = {"3000000000017": "L", "3000000000024": "J", "2000000000008": "P",
+          "3000000000048": m.SANS_RAYON}
 
 
 class TestManquants(unittest.TestCase):
@@ -43,12 +45,31 @@ class TestManquants(unittest.TestCase):
         self.assertNotIn("3000000000031", produits)  # tout collecté
         self.assertIsNone(produits["3000000000048"]["prix"])
 
-    def test_tri_par_rayon_et_quantite(self):
+    def test_rayons_eldph_seulement(self):
         produits = m.regrouper(m.lire_manquants(self._fichier()))
-        rayons = m.par_rayon(produits, lambda e: "M" if e.startswith("3") else m.SANS_RAYON)
-        self.assertEqual(list(rayons), ["M", m.SANS_RAYON])
-        self.assertEqual([p["ean"] for p in rayons["M"]],
-                         ["3000000000017", "3000000000024", "3000000000048"])
+        rayons = m.par_rayon(produits, RAYONS.get)
+        # Ordre ELDPH (épicerie sucrée, salée, liquides, DPH) puis rayon inconnu ;
+        # la boucherie (P) n'apparaît pas.
+        self.assertEqual(list(rayons), ["L", "J", m.SANS_RAYON])
+        self.assertEqual(m.nom_rayon("L"), "Épicerie sucrée")
+        self.assertNotIn("L", m.nom_rayon("J"))
+
+    def test_preparateurs(self):
+        lignes = m.lignes_preparateurs(m.lire_manquants(self._fichier()), RAYONS.get)
+        totaux = {l[0]: l for l in lignes if l[1] == "TOTAL"}
+        self.assertEqual(set(totaux), {"PREP UN", "PREP DEUX"})  # casse unifiée
+        self.assertEqual(totaux["PREP UN"][5], "5")       # 2 + 2 + 1
+        self.assertEqual(totaux["PREP UN"][7], "14,00")    # 2×2 + 2×5 (cookie sans prix)
+        self.assertEqual(totaux["PREP DEUX"][5], "2")
+        self.assertEqual(totaux["PREP DEUX"][7], "12,00")  # 1×2 + 1×10
+        self.assertEqual(lignes[0][0], "Préparateur")
+
+    def test_csv_excel(self):
+        chemin = tempfile.NamedTemporaryFile(suffix=".csv", delete=False).name
+        self.addCleanup(os.unlink, chemin)
+        m.ecrire_csv([["a", "b"], ["1", "2,5"]], chemin)
+        with open(chemin, "rb") as f:
+            self.assertEqual(f.read(), b"\xef\xbb\xbfa;b\r\n1;2,5\r\n")
 
     def test_contenance(self):
         self.assertAlmostEqual(m.contenance_libelle("Kinder t9x2 soit 423g"), 0.423)
@@ -58,15 +79,17 @@ class TestManquants(unittest.TestCase):
         self.assertAlmostEqual(m.contenance_libelle("Crémant 75cl"), 0.75)
         self.assertIsNone(m.contenance_libelle("Cookie x3"))
 
-    def test_a_traiter(self):
+    def test_choisir_source(self):
         fichiers = [
             {"name": "substitutions_shortages_list_20261211.csv", "modifiedTime": "2026-12-11T16:00:00Z"},
             {"name": "manquants_20261211.pdf", "modifiedTime": "2026-12-11T16:05:00Z"},
             {"name": "substitutions_shortages_list_20261212.xlsx", "modifiedTime": "2026-12-12T16:00:00Z"},
         ]
-        noms = [f["name"] for f, _ in m.a_traiter(fichiers)]
-        self.assertEqual(noms, ["substitutions_shortages_list_20261212.xlsx"])
-        self.assertEqual(len(m.a_traiter(fichiers, force=True)), 2)
+        self.assertEqual(m.choisir_source(fichiers)["name"],
+                         "substitutions_shortages_list_20261212.xlsx")
+        self.assertEqual(m.choisir_source(fichiers, "11/12/2026")["name"],
+                         "substitutions_shortages_list_20261211.csv")
+        self.assertIsNone(m.choisir_source(fichiers, "10/12/2026"))
 
     def test_pdf(self):
         produits = m.regrouper(m.lire_manquants(self._fichier()))

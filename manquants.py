@@ -3,11 +3,12 @@
 Manquants du jour : transforme la liste des ruptures et substitutions
 (« substitutions_shortages_list_AAAAMMJJ.csv » ou .xlsx, déposée dans le
 dossier Drive GITHUB/Manquants) en PDF « manquants_AAAAMMJJ.pdf » déposé dans
-le même dossier.
+le même dossier. Lancé à la main depuis les tableaux de bord wf / wf2.
 
-Contenu du PDF, par rayon (lettre du chemin de préparation) :
-  code-barres EAN13 scannable + EAN, libellé, promo (ligne colorée), prix
-  unitaire, quantité manquante (à collecter - collectée), type de manquant.
+Contenu du PDF, pour les rayons ELDPH seulement (épicerie sucrée, épicerie
+salée, liquides, DPH) et les produits dont le rayon est inconnu :
+  code-barres EAN13 scannable + EAN, libellé, promo, prix unitaire, quantité
+  manquante (à collecter - collectée), type de manquant.
 Les lignes d'un même EAN sont regroupées, triées par quantité manquante
 décroissante, avec un total par rayon (quantités et CA).
 
@@ -15,11 +16,12 @@ Le rayon vient de chemin_prepa_ramasse.csv (config Drive) : adresse magasin
 (gencod_adresses.csv) si elle est dans le chemin, sinon nomenclature
 (gencod_nomenclatures.csv, plus long préfixe commun), sinon adresse réserve.
 
-Le fichier source contient des noms de clients et de préparateurs : seules
-les colonnes produit sont lues, rien n'est imprimé dans les logs.
+Détail par préparateur (tous rayons) : MobUDrive_Config/Archives/manquants/
+MM_AAAA/manquants_preparateurs_JJ_MM.csv, avec un total de quantités et de
+CA par préparateur. Les noms des préparateurs ne sont jamais imprimés dans
+les logs ; les noms des clients ne sont pas lus.
 
-Usage : python3 manquants.py            (traite les fichiers sans PDF à jour)
-        python3 manquants.py --force    (régénère tous les PDF)
+Usage : python3 manquants.py [--date JJ/MM/AAAA]   (défaut : fichier le plus récent)
         python3 manquants.py --local FICHIER [--sortie PDF]   (sans Drive)
 """
 
@@ -29,41 +31,33 @@ import io
 import os
 import re
 import sys
-from datetime import datetime
 
+import confidentiel
 import controle_stocks as cs
 from pied_de_page_pdf import canvas_pied_de_page
 
 PREFIXE_SOURCE = "substitutions_shortages_list"
 DOSSIER_GITHUB = "GITHUB"
 DOSSIER_MANQUANTS = "Manquants"
+DOSSIER_ARCHIVE = "manquants"  # MobUDrive_Config/Archives/manquants/MM_AAAA
 
-# Nom affiché de chaque lettre de rayon de chemin_prepa_ramasse.csv.
-NOMS_RAYONS = {
-    "A": "Réserve Cristaline",
-    "B": "Réserve TG / gros volumes",
-    "C": "Réserve",
-    "D": "Réserve",
-    "E": "Réserve",
-    "F": "Allée transversale DPH",
-    "G": "Liquides / apéritif",
-    "H": "Bazar / animaux",
-    "I": "Allée centrale",
-    "J": "DPH / hygiène-beauté",
-    "K": "Textile",
+# Rayons du PDF (lettres de chemin_prepa_ramasse.csv), dans l'ordre d'affichage.
+RAYONS_PDF = {
     "L": "Épicerie sucrée",
     "M": "Épicerie salée",
-    "N": "Lait / œufs / saucisson",
-    "O": "Charcuterie / traiteur LS",
-    "P": "Boucherie / poissonnerie / coupe",
-    "Q": "Ultra-frais / fromage LS",
-    "R": "Fruits",
-    "S": "Légumes",
-    "T": "Surgelés",
-    "U": "Pâtisserie / pain",
-    "V": "Non adressé",
+    "G": "Liquides",
+    "J": "DPH",
 }
-SANS_RAYON = "~"  # trié en dernier
+# Libellé des autres lettres, pour le détail par préparateur (CSV).
+NOMS_RAYONS = dict(RAYONS_PDF, **{
+    "A": "Réserve", "B": "Réserve", "C": "Réserve", "D": "Réserve", "E": "Réserve",
+    "F": "Allée transversale ELDPH", "H": "Bazar", "I": "Allée centrale",
+    "K": "Textile", "N": "Lait / œufs / saucisson", "O": "Charcuterie / traiteur LS",
+    "P": "Boucherie / poissonnerie / coupe", "Q": "Ultra-frais / fromage LS",
+    "R": "Fruits", "S": "Légumes", "T": "Surgelés", "U": "Pâtisserie / pain",
+    "V": "Non adressé",
+})
+SANS_RAYON = "~"
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -112,7 +106,7 @@ def _ean(valeur):
 def lire_manquants(chemin):
     """Lit le fichier source. Retourne une liste de dicts par ligne :
     ean, libelle, promo, prix (texte brut), poids (kg, ligne), a_collecter,
-    collectee, type."""
+    collectee, type, preparateur (la colonne Client n'est pas lue)."""
     lignes = lire_lignes(chemin)
     idx = None
     for n, ligne in enumerate(lignes):
@@ -141,6 +135,7 @@ def lire_manquants(chemin):
             "a_collecter": _float(col(ligne, "quantité à collecter")) or 0,
             "collectee": _float(col(ligne, "quantité collectée")) or 0,
             "type": col(ligne, "type"),
+            "preparateur": " ".join(col(ligne, "préparateur collecte").upper().split()),
         })
     return resultat
 
@@ -235,21 +230,74 @@ def charger_rayons():
 
 
 def par_rayon(produits, rayon_de):
-    """{lettre: [produits triés par quantité manquante décroissante]},
-    dans l'ordre des rayons."""
+    """{lettre: [produits triés par quantité manquante décroissante]} pour les
+    rayons du PDF (RAYONS_PDF, dans cet ordre) puis les produits au rayon
+    inconnu ; les autres rayons sont écartés."""
     rayons = {}
     for p in produits.values():
-        rayons.setdefault(rayon_de(p["ean"]), []).append(p)
+        lettre = rayon_de(p["ean"])
+        if lettre in RAYONS_PDF or lettre == SANS_RAYON:
+            rayons.setdefault(lettre, []).append(p)
     for liste in rayons.values():
         liste.sort(key=lambda p: (-p["qte"], p["libelle"]))
-    return dict(sorted(rayons.items()))
+    ordre = list(RAYONS_PDF) + [SANS_RAYON]
+    return {l: rayons[l] for l in ordre if l in rayons}
 
 
 def nom_rayon(lettre):
     if lettre == SANS_RAYON:
-        return "Sans rayon"
-    nom = NOMS_RAYONS.get(lettre)
-    return f"Rayon {lettre} — {nom}" if nom else f"Rayon {lettre}"
+        return "Rayon inconnu"
+    return NOMS_RAYONS.get(lettre, "Autre rayon")
+
+
+# ─────────────────────────────────────────────────────────────────
+# Détail par préparateur (CSV)
+# ─────────────────────────────────────────────────────────────────
+
+def _decimal(v):
+    return "" if v is None else f"{v:.2f}".replace(".", ",")
+
+
+def lignes_preparateurs(lignes, rayon_de):
+    """Lignes du CSV : détail (préparateur, EAN) trié par préparateur puis
+    quantité manquante décroissante, suivi d'une ligne TOTAL (quantités et
+    CA) par préparateur."""
+    detail = {}
+    for ligne in lignes:
+        manque = ligne["a_collecter"] - ligne["collectee"]
+        if manque <= 0:
+            continue
+        prep = ligne["preparateur"] or "(sans préparateur)"
+        d = detail.setdefault((prep, ligne["ean"]), {
+            "libelle": ligne["libelle"], "prix": prix_unitaire(ligne), "qte": 0, "types": {}})
+        d["qte"] += manque
+        type_ = ligne["type"] or "Autre"
+        d["types"][type_] = d["types"].get(type_, 0) + manque
+
+    entete = ["Préparateur", "EAN", "Libellé", "Rayon", "Type", "Qté manquante",
+              "Prix unitaire", "CA"]
+    sortie = [entete]
+    for prep in sorted({k[0] for k in detail}):
+        items = sorted(((ean, d) for (p, ean), d in detail.items() if p == prep),
+                       key=lambda x: (-x[1]["qte"], x[1]["libelle"]))
+        qte_tot, ca_tot = 0, 0.0
+        for ean, d in items:
+            ca = d["prix"] * d["qte"] if d["prix"] is not None else None
+            qte_tot += d["qte"]
+            ca_tot += ca or 0
+            types = " / ".join(f"{t} {_qte(q)}" for t, q in sorted(d["types"].items())) \
+                if len(d["types"]) > 1 else next(iter(d["types"]))
+            sortie.append([prep, ean, d["libelle"], nom_rayon(rayon_de(ean)), types,
+                           _qte(d["qte"]), _decimal(d["prix"]), _decimal(ca)])
+        sortie.append([prep, "TOTAL", "", "", "", _qte(qte_tot), "", _decimal(ca_tot)])
+    return sortie
+
+
+def ecrire_csv(lignes_csv, chemin):
+    """CSV pour Excel : UTF-8 avec BOM, séparateur « ; », fins de ligne CRLF."""
+    with open(chemin, "w", encoding="utf-8-sig", newline="") as f:
+        csv.writer(f, delimiter=";", lineterminator="\r\n").writerows(lignes_csv)
+    return chemin
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -274,8 +322,6 @@ def generer_pdf(rayons, titre, chemin_pdf):
     from reportlab.graphics.barcode import createBarcodeDrawing
 
     BLEU = colors.HexColor("#006797")
-    PROMO_FOND = colors.HexColor("#FFE0B2")
-    PROMO_TEXTE = colors.HexColor("#E65100")
     TOTAL_FOND = colors.HexColor("#DCEBF3")
 
     styles = getSampleStyleSheet()
@@ -315,6 +361,8 @@ def generer_pdf(rayons, titre, chemin_pdf):
         return "<br/>".join(f"{t} : {_qte(q)}" for t, q in sorted(types.items()))
 
     elements = [Paragraph(titre, styles["Title"]), Spacer(1, 3 * mm)]
+    if not rayons:
+        elements.append(Paragraph("Aucun manquant dans les rayons ELDPH.", styles["Normal"]))
     for lettre, produits in rayons.items():
         donnees = [[Paragraph(t, entete) for t in
                     ("Code-barres", "Libellé", "Promo", "Prix", "Qté", "Type")]]
@@ -326,7 +374,7 @@ def generer_pdf(rayons, titre, chemin_pdf):
             ("BOTTOMPADDING", (0, 1), (-1, -1), 6),
         ])
         qte_totale, ca, sans_prix = 0, 0.0, 0
-        for i, p in enumerate(produits, 1):
+        for p in produits:
             if p["prix"] is not None:
                 prix_txt = _euros(p["prix"])
                 ca += p["prix"] * p["qte"]
@@ -338,14 +386,11 @@ def generer_pdf(rayons, titre, chemin_pdf):
             donnees.append([
                 cellule_code_barres(p["ean"]),
                 Paragraph(html.escape(p["libelle"]), petit),
-                Paragraph("<b>PROMO</b>" if p["promo"] else "Non", petit_c),
+                Paragraph("Oui" if p["promo"] else "Non", petit_c),
                 Paragraph(prix_txt, petit_c),
                 Paragraph(_qte(p["qte"]), qte_s),
                 Paragraph(texte_types(p["types"]), petit_c),
             ])
-            if p["promo"]:
-                style.add("BACKGROUND", (0, i), (-1, i), PROMO_FOND)
-                style.add("TEXTCOLOR", (2, i), (2, i), PROMO_TEXTE)
         total = (f"<b>Total : {_qte(qte_totale)} article(s) manquant(s) — "
                  f"CA {_euros(ca)}</b>")
         if sans_prix:
@@ -367,16 +412,25 @@ def generer_pdf(rayons, titre, chemin_pdf):
     return chemin_pdf
 
 
-def construire(chemin_source, chemin_pdf, rayon_de):
-    nom = os.path.basename(chemin_source)
-    m = re.search(r"(\d{4})(\d{2})(\d{2})", nom)
-    jour = f"{m.group(3)}/{m.group(2)}/{m.group(1)}" if m else ""
-    produits = regrouper(lire_manquants(chemin_source))
+def _jour_source(nom_source):
+    """(AAAA, MM, JJ) lu dans le nom du fichier source, ou None."""
+    m = re.search(r"(\d{4})(\d{2})(\d{2})", nom_source)
+    return m.groups() if m else None
+
+
+def construire(chemin_source, chemin_pdf, rayon_de, chemin_csv=None):
+    """Génère le PDF (et le CSV préparateurs si chemin_csv)."""
+    jour = _jour_source(os.path.basename(chemin_source))
+    lignes = lire_manquants(chemin_source)
+    confidentiel.masquer(*{l["preparateur"] for l in lignes if l["preparateur"]})
+    produits = regrouper(lignes)
     rayons = par_rayon(produits, rayon_de)
-    titre = f"Manquants du {jour}" if jour else "Manquants"
+    titre = f"Manquants du {jour[2]}/{jour[1]}/{jour[0]}" if jour else "Manquants"
     generer_pdf(rayons, titre, chemin_pdf)
-    print(f"  {len(produits)} produit(s) manquant(s) sur {len(rayons)} rayon(s) → "
-          f"{os.path.basename(chemin_pdf)}")
+    print(f"  {sum(len(v) for v in rayons.values())} produit(s) manquant(s) ELDPH "
+          f"sur {len(produits)} → {os.path.basename(chemin_pdf)}")
+    if chemin_csv:
+        ecrire_csv(lignes_preparateurs(lignes, rayon_de), chemin_csv)
     return chemin_pdf
 
 
@@ -394,27 +448,40 @@ def _sous_dossier(svc, parent_id, nom):
 
 
 def nom_pdf(nom_source):
-    m = re.search(r"(\d{8})", nom_source)
-    return f"manquants_{m.group(1)}.pdf" if m else \
+    jour = _jour_source(nom_source)
+    return f"manquants_{''.join(jour)}.pdf" if jour else \
         "manquants_" + os.path.splitext(nom_source)[0][len(PREFIXE_SOURCE):].strip("_") + ".pdf"
 
 
-def a_traiter(fichiers, force=False):
-    """Fichiers source dont le PDF est absent ou plus ancien que la source."""
-    pdfs = {f["name"]: f for f in fichiers if f["name"].lower().endswith(".pdf")}
+def choisir_source(fichiers, date=None):
+    """Fichier source à traiter : celui de la date JJ/MM/AAAA demandée, sinon
+    le plus récent (date du nom, puis date de modification). None si absent."""
     sources = [f for f in fichiers
                if f["name"].startswith(PREFIXE_SOURCE)
                and f["name"].lower().endswith((".csv", ".xlsx", ".xlsm"))]
-    resultat = []
-    for f in sorted(sources, key=lambda f: f["name"]):
-        pdf = pdfs.get(nom_pdf(f["name"]))
-        if force or not pdf or pdf["modifiedTime"] < f["modifiedTime"]:
-            resultat.append((f, pdf))
-    return resultat
+    if date:
+        j, m, a = date.split("/")
+        sources = [f for f in sources if _jour_source(f["name"]) == (a, m, j)]
+    if not sources:
+        return None
+    return max(sources, key=lambda f: ("".join(_jour_source(f["name"]) or ()), f["modifiedTime"]))
 
 
-def main_drive(force=False):
-    from googleapiclient.http import MediaFileUpload, MediaIoBaseDownload
+def _deposer(svc, chemin, dossier_id, nom_fichier, mime):
+    from googleapiclient.http import MediaFileUpload
+    existant = svc.files().list(
+        q=f"name='{nom_fichier}' and '{dossier_id}' in parents and trashed=false",
+        fields="files(id)").execute().get("files", [])
+    media = MediaFileUpload(chemin, mimetype=mime)
+    if existant:
+        svc.files().update(fileId=existant[0]["id"], media_body=media).execute()
+    else:
+        svc.files().create(body={"name": nom_fichier, "parents": [dossier_id]},
+                           media_body=media, fields="id").execute()
+
+
+def main_drive(date=None):
+    from googleapiclient.http import MediaIoBaseDownload
 
     svc = cs._get_drive_service()
     if not svc:
@@ -425,45 +492,65 @@ def main_drive(force=False):
     if not dossier_id:
         print(f"ERREUR : dossier Drive {DOSSIER_GITHUB}/{DOSSIER_MANQUANTS} introuvable.")
         return 1
+    confidentiel.masquer(github_id, dossier_id)
     fichiers = svc.files().list(
         q=f"'{dossier_id}' in parents and trashed=false",
         fields="files(id,name,modifiedTime)", pageSize=1000).execute().get("files", [])
-    travaux = a_traiter(fichiers, force)
-    if not travaux:
-        print("Aucun fichier de manquants à traiter.")
-        return 0
+    source = choisir_source(fichiers, date)
+    if not source:
+        print(f"ERREUR : aucun fichier {PREFIXE_SOURCE}"
+              + (f" du {date}" if date else "") + f" dans {DOSSIER_GITHUB}/{DOSSIER_MANQUANTS}.")
+        return 1
 
+    print(f"Traitement de {source['name']}")
     rayon_de = charger_rayons()
     os.makedirs(cs.WORK_DIR, exist_ok=True)
-    for source, pdf_existant in travaux:
-        print(f"Traitement de {source['name']}")
-        local = os.path.join(cs.WORK_DIR, source["name"])
-        with open(local, "wb") as fh:
-            dl = MediaIoBaseDownload(fh, svc.files().get_media(fileId=source["id"]))
-            fini = False
-            while not fini:
-                _, fini = dl.next_chunk()
-        nom_sortie = nom_pdf(source["name"])
-        chemin_pdf = construire(local, os.path.join(cs.WORK_DIR, nom_sortie), rayon_de)
-        media = MediaFileUpload(chemin_pdf, mimetype="application/pdf")
-        if pdf_existant:
-            svc.files().update(fileId=pdf_existant["id"], media_body=media).execute()
-        else:
-            svc.files().create(body={"name": nom_sortie, "parents": [dossier_id]},
-                               media_body=media, fields="id").execute()
-        print(f"  {nom_sortie} déposé dans {DOSSIER_GITHUB}/{DOSSIER_MANQUANTS}.")
+    local = os.path.join(cs.WORK_DIR, source["name"])
+    with open(local, "wb") as fh:
+        dl = MediaIoBaseDownload(fh, svc.files().get_media(fileId=source["id"]))
+        fini = False
+        while not fini:
+            _, fini = dl.next_chunk()
+
+    nom_sortie = nom_pdf(source["name"])
+    a, m, j = _jour_source(source["name"]) or (None, None, None)
+    nom_csv = f"manquants_preparateurs_{j}_{m}.csv" if j else None
+    chemin_csv = os.path.join(cs.WORK_DIR, nom_csv) if nom_csv else None
+    chemin_pdf = construire(local, os.path.join(cs.WORK_DIR, nom_sortie), rayon_de, chemin_csv)
+    _deposer(svc, chemin_pdf, dossier_id, nom_sortie, "application/pdf")
+    print(f"  {nom_sortie} déposé dans {DOSSIER_GITHUB}/{DOSSIER_MANQUANTS}.")
+
+    if nom_csv:
+        archives = cs._get_or_create_subfolder_drive(svc, cs.DRIVE_CONFIG_FOLDER_ID, "Archives")
+        manquants = archives and cs._get_or_create_subfolder_drive(svc, archives, DOSSIER_ARCHIVE)
+        mois = manquants and cs._get_or_create_subfolder_drive(svc, manquants, f"{m}_{a}")
+        confidentiel.masquer(archives, manquants, mois)
+        if not mois:
+            print(f"ERREUR : dossier Archives/{DOSSIER_ARCHIVE}/{m}_{a} introuvable.")
+            return 1
+        _deposer(svc, chemin_csv, mois, nom_csv, "text/csv")
+        print(f"  {nom_csv} déposé dans Archives/{DOSSIER_ARCHIVE}/{m}_{a}.")
     return 0
 
 
 def main():
     args = sys.argv[1:]
+
+    def option(nom):
+        return args[args.index(nom) + 1] if nom in args and args.index(nom) + 1 < len(args) else None
+
     if "--local" in args:
-        source = args[args.index("--local") + 1]
-        sortie = (args[args.index("--sortie") + 1] if "--sortie" in args
-                  else os.path.join(os.path.dirname(source) or ".", nom_pdf(os.path.basename(source))))
-        construire(source, sortie, charger_rayons())
+        source = option("--local")
+        sortie = option("--sortie") or os.path.join(os.path.dirname(source) or ".",
+                                                      nom_pdf(os.path.basename(source)))
+        csv_sortie = os.path.splitext(sortie)[0] + "_preparateurs.csv"
+        construire(source, sortie, charger_rayons(), csv_sortie)
         return 0
-    return main_drive(force="--force" in args)
+    date = (option("--date") or "").strip()
+    if date and not re.fullmatch(r"\d{2}/\d{2}/\d{4}", date):
+        print("ERREUR : date attendue au format JJ/MM/AAAA.")
+        return 1
+    return main_drive(date or None)
 
 
 if __name__ == "__main__":

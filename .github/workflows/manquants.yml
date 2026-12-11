@@ -1,17 +1,18 @@
 name: Manquants
 
-# Surveille le dossier Drive GITHUB/Manquants : chaque fichier
-# substitutions_shortages_list_AAAAMMJJ (.csv ou .xlsx) déposé ou remplacé y
-# est converti en manquants_AAAAMMJJ.pdf (même dossier).
+# Lancé à la main depuis les tableaux de bord wf / wf2 (carte « Manquants ») :
+# convertit le fichier substitutions_shortages_list_AAAAMMJJ (.csv ou .xlsx)
+# du dossier Drive GITHUB/Manquants en manquants_AAAAMMJJ.pdf (même dossier,
+# rayons ELDPH) et archive le détail par préparateur dans
+# MobUDrive_Config/Archives/manquants/MM_AAAA/manquants_preparateurs_JJ_MM.csv.
 on:
-  schedule:
-    - cron: "*/10 6-21 * * *"
   workflow_dispatch:
     inputs:
-      force:
-        description: "Régénérer tous les PDF, même à jour"
-        type: boolean
-        default: false
+      date:
+        description: "Jour du fichier (JJ/MM/AAAA) — vide : fichier le plus récent"
+        required: false
+        default: ""
+        type: string
 
 concurrency:
   group: manquants
@@ -41,8 +42,8 @@ jobs:
           DRIVE_CONFIG_FOLDER_ID: ${{ secrets.DRIVE_CONFIG_FOLDER_ID }}
           BOOTSTRAP_LOCAL: "1"
           WORK_DIR: "v 4.0.0"
-          FORCE: ${{ inputs.force }}
-        run: python3 bootstrap.py manquants.py $([ "$FORCE" = "true" ] && echo --force)
+          DATE: ${{ inputs.date }}
+        run: python3 bootstrap.py manquants.py --date "$DATE"
 
       - name: Mettre à jour GOOGLE_TOKEN_JSON si rafraîchi
         if: always()
