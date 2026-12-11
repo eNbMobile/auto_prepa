@@ -23,3 +23,7 @@ gmail_filters_local.json
 # Secrets et état local de « wrangler dev »
 .dev.vars
 .wrangler/
+
+# Manquants : la source contient des noms de clients/préparateurs
+substitutions_shortages_list_*
+manquants_*.pdf
