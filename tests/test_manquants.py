@@ -87,9 +87,13 @@ class TestManquants(unittest.TestCase):
         ]
         self.assertEqual(m.choisir_source(fichiers)["name"],
                          "substitutions_shortages_list_20261212.xlsx")
-        self.assertEqual(m.choisir_source(fichiers, "11/12/2026")["name"],
-                         "substitutions_shortages_list_20261211.csv")
-        self.assertIsNone(m.choisir_source(fichiers, "10/12/2026"))
+        self.assertIsNone(m.choisir_source(fichiers[1:2]))
+
+    def test_produit_inconnu_hygiene_en_dph(self):
+        inconnu = lambda e: m.SANS_RAYON
+        self.assertEqual(m.rayon_produit(inconnu, "1", "Shampooing ULTRA DOUX Camomille 600ml"), "J")
+        self.assertEqual(m.rayon_produit(inconnu, "1", "Cookie x3"), m.SANS_RAYON)
+        self.assertEqual(m.rayon_produit(lambda e: "L", "1", "Shampooing"), "L")
 
     def test_pdf(self):
         produits = m.regrouper(m.lire_manquants(self._fichier()))

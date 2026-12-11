@@ -16,12 +16,13 @@ Le rayon vient de chemin_prepa_ramasse.csv (config Drive) : adresse magasin
 (gencod_adresses.csv) si elle est dans le chemin, sinon nomenclature
 (gencod_nomenclatures.csv, plus long préfixe commun), sinon adresse réserve.
 
-Détail par préparateur (tous rayons) : MobUDrive_Config/Archives/manquants/
-MM_AAAA/manquants_preparateurs_JJ_MM.csv, avec un total de quantités et de
-CA par préparateur. Les noms des préparateurs ne sont jamais imprimés dans
+Archives dans MobUDrive_Config/Archives/manquants/MM_AAAA/ :
+manquants_JJ_MM.csv (fichier source tel quel) et
+manquants_preparateurs_JJ_MM.csv (détail par préparateur, tous rayons, avec
+un total de quantités et de CA par préparateur). Les noms des préparateurs ne sont jamais imprimés dans
 les logs ; les noms des clients ne sont pas lus.
 
-Usage : python3 manquants.py [--date JJ/MM/AAAA]   (défaut : fichier le plus récent)
+Usage : python3 manquants.py   (fichier du dossier GITHUB/Manquants, le plus récent s'il y en a plusieurs)
         python3 manquants.py --local FICHIER [--sortie PDF]   (sans Drive)
 """
 
@@ -229,13 +230,33 @@ def charger_rayons():
     return rayon
 
 
+# Produits sans adresse ni nomenclature (« inconnus ») : rayon DPH reconnu
+# au libellé (hygiène, beauté, entretien), sinon « Rayon inconnu ».
+_RE_DPH = re.compile(
+    r"\b(shampo+ing|apr[eè]s[- ]shampo+ing|gel douche|douche|savon|dentifrice|brosse [àa] dents|"
+    r"d[ée]odorant|coloration|rasoirs?|lames|mousse [àa] raser|cr[eè]me (mains|visage|corps)|"
+    r"lessive|adoucissant|liquide vaisselle|vaisselle|nettoyant|d[ée]tartrant|javel|"
+    r"papier toilette|essuie[- ]tout|mouchoirs?|lingettes?|couches?|cotons?|"
+    r"protections? (hygi[ée]niques?|f[ée]minines?)|serviettes? hygi[ée]niques?|tampons?)\b",
+    re.I)
+
+
+def rayon_produit(rayon_de, ean, libelle):
+    """Lettre de rayon d'un produit ; DPH (J) pour un produit inconnu dont le
+    libellé est un produit d'hygiène/entretien."""
+    lettre = rayon_de(ean)
+    if lettre == SANS_RAYON and _RE_DPH.search(libelle or ""):
+        return "J"
+    return lettre
+
+
 def par_rayon(produits, rayon_de):
     """{lettre: [produits triés par quantité manquante décroissante]} pour les
     rayons du PDF (RAYONS_PDF, dans cet ordre) puis les produits au rayon
     inconnu ; les autres rayons sont écartés."""
     rayons = {}
     for p in produits.values():
-        lettre = rayon_de(p["ean"])
+        lettre = rayon_produit(rayon_de, p["ean"], p["libelle"])
         if lettre in RAYONS_PDF or lettre == SANS_RAYON:
             rayons.setdefault(lettre, []).append(p)
     for liste in rayons.values():
@@ -287,7 +308,7 @@ def lignes_preparateurs(lignes, rayon_de):
             ca_tot += ca or 0
             types = " / ".join(f"{t} {_qte(q)}" for t, q in sorted(d["types"].items())) \
                 if len(d["types"]) > 1 else next(iter(d["types"]))
-            sortie.append([prep, ean, d["libelle"], nom_rayon(rayon_de(ean)), types,
+            sortie.append([prep, ean, d["libelle"], nom_rayon(rayon_produit(rayon_de, ean, d["libelle"])), types,
                            _qte(d["qte"]), _decimal(d["prix"]), _decimal(ca)])
         sortie.append([prep, "TOTAL", "", "", "", _qte(qte_tot), "", _decimal(ca_tot)])
     return sortie
@@ -317,7 +338,7 @@ def generer_pdf(rayons, titre, chemin_pdf):
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
     from reportlab.lib.units import mm
-    from reportlab.platypus import (KeepTogether, Paragraph, SimpleDocTemplate,
+    from reportlab.platypus import (CondPageBreak, Paragraph, SimpleDocTemplate,
                                     Spacer, Table, TableStyle)
     from reportlab.graphics.barcode import createBarcodeDrawing
 
@@ -402,7 +423,11 @@ def generer_pdf(rayons, titre, chemin_pdf):
 
         tableau = Table(donnees, colWidths=largeurs, repeatRows=1)
         tableau.setStyle(style)
-        elements.append(KeepTogether([Paragraph(nom_rayon(lettre), titre_rayon), tableau]))
+        # Rayons à la suite : saut de page seulement s'il ne reste pas la
+        # place du titre, de l'en-tête et de deux lignes.
+        elements.append(CondPageBreak(45 * mm))
+        elements.append(Paragraph(nom_rayon(lettre), titre_rayon))
+        elements.append(tableau)
         elements.append(Spacer(1, 4 * mm))
 
     doc = SimpleDocTemplate(chemin_pdf, pagesize=A4, topMargin=8 * mm,
@@ -453,15 +478,12 @@ def nom_pdf(nom_source):
         "manquants_" + os.path.splitext(nom_source)[0][len(PREFIXE_SOURCE):].strip("_") + ".pdf"
 
 
-def choisir_source(fichiers, date=None):
-    """Fichier source à traiter : celui de la date JJ/MM/AAAA demandée, sinon
-    le plus récent (date du nom, puis date de modification). None si absent."""
+def choisir_source(fichiers):
+    """Fichier source à traiter : celui du dossier (le plus récent s'il y en
+    a plusieurs : date du nom, puis date de modification). None si absent."""
     sources = [f for f in fichiers
                if f["name"].startswith(PREFIXE_SOURCE)
                and f["name"].lower().endswith((".csv", ".xlsx", ".xlsm"))]
-    if date:
-        j, m, a = date.split("/")
-        sources = [f for f in sources if _jour_source(f["name"]) == (a, m, j)]
     if not sources:
         return None
     return max(sources, key=lambda f: ("".join(_jour_source(f["name"]) or ()), f["modifiedTime"]))
@@ -480,7 +502,7 @@ def _deposer(svc, chemin, dossier_id, nom_fichier, mime):
                            media_body=media, fields="id").execute()
 
 
-def main_drive(date=None):
+def main_drive():
     from googleapiclient.http import MediaIoBaseDownload
 
     svc = cs._get_drive_service()
@@ -496,10 +518,9 @@ def main_drive(date=None):
     fichiers = svc.files().list(
         q=f"'{dossier_id}' in parents and trashed=false",
         fields="files(id,name,modifiedTime)", pageSize=1000).execute().get("files", [])
-    source = choisir_source(fichiers, date)
+    source = choisir_source(fichiers)
     if not source:
-        print(f"ERREUR : aucun fichier {PREFIXE_SOURCE}"
-              + (f" du {date}" if date else "") + f" dans {DOSSIER_GITHUB}/{DOSSIER_MANQUANTS}.")
+        print(f"ERREUR : aucun fichier {PREFIXE_SOURCE} dans {DOSSIER_GITHUB}/{DOSSIER_MANQUANTS}.")
         return 1
 
     print(f"Traitement de {source['name']}")
@@ -530,6 +551,12 @@ def main_drive(date=None):
             return 1
         _deposer(svc, chemin_csv, mois, nom_csv, "text/csv")
         print(f"  {nom_csv} déposé dans Archives/{DOSSIER_ARCHIVE}/{m}_{a}.")
+        # Fichier source archivé tel quel (mêmes octets, même extension).
+        nom_brut = f"manquants_{j}_{m}{os.path.splitext(source['name'])[1].lower()}"
+        _deposer(svc, local, mois, nom_brut,
+                 "text/csv" if nom_brut.endswith(".csv") else
+                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        print(f"  {nom_brut} déposé dans Archives/{DOSSIER_ARCHIVE}/{m}_{a}.")
     return 0
 
 
@@ -546,11 +573,7 @@ def main():
         csv_sortie = os.path.splitext(sortie)[0] + "_preparateurs.csv"
         construire(source, sortie, charger_rayons(), csv_sortie)
         return 0
-    date = (option("--date") or "").strip()
-    if date and not re.fullmatch(r"\d{2}/\d{2}/\d{4}", date):
-        print("ERREUR : date attendue au format JJ/MM/AAAA.")
-        return 1
-    return main_drive(date or None)
+    return main_drive()
 
 
 if __name__ == "__main__":
