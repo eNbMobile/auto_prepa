@@ -4,15 +4,10 @@ name: Manquants
 # convertit le fichier substitutions_shortages_list_AAAAMMJJ (.csv ou .xlsx)
 # du dossier Drive GITHUB/Manquants en manquants_AAAAMMJJ.pdf (même dossier,
 # rayons ELDPH) et archive le détail par préparateur dans
-# MobUDrive_Config/Archives/manquants/MM_AAAA/manquants_preparateurs_JJ_MM.csv.
+# MobUDrive_Config/Archives/manquants/MM_AAAA/manquants_preparateurs_JJ_MM.csv,
+# avec le fichier traité tel quel (manquants_JJ_MM.csv).
 on:
   workflow_dispatch:
-    inputs:
-      date:
-        description: "Jour du fichier (JJ/MM/AAAA) — vide : fichier le plus récent"
-        required: false
-        default: ""
-        type: string
 
 concurrency:
   group: manquants
@@ -42,8 +37,7 @@ jobs:
           DRIVE_CONFIG_FOLDER_ID: ${{ secrets.DRIVE_CONFIG_FOLDER_ID }}
           BOOTSTRAP_LOCAL: "1"
           WORK_DIR: "v 4.0.0"
-          DATE: ${{ inputs.date }}
-        run: python3 bootstrap.py manquants.py --date "$DATE"
+        run: python3 bootstrap.py manquants.py
 
       - name: Mettre à jour GOOGLE_TOKEN_JSON si rafraîchi
         if: always()

@@ -166,9 +166,8 @@ const WORKFLOWS = {
   manquants: {
     file: 'manquants.yml',
     label: 'Manquants',
-    buildInputs(params) {
-      const date = resolveDate(params.mode || 'jour', params.date, ['jour', 'hier', 'date']);
-      return { inputs: { date }, detail: `manquants du ${date}` };
+    buildInputs() {
+      return { inputs: {}, detail: 'fichier du dossier GITHUB > Manquants' };
     },
   },
 
@@ -575,19 +574,6 @@ const PAGE = `<!doctype html>
         dans GITHUB &gt; Manquants, et détail par préparateur.</p>
       <form data-workflow="manquants">
         <div class="fields">
-          <div class="field">
-            <label for="mq-mode">Jour</label>
-            <select id="mq-mode" name="mode" data-date-toggle>
-              <option value="jour" selected>Aujourd'hui</option>
-              <option value="hier">Hier</option>
-              <option value="date">Saisir une date…</option>
-            </select>
-          </div>
-          <div class="field date-wrap" hidden>
-            <label for="mq-date">Date</label>
-            <input type="text" id="mq-date" name="date" placeholder="JJ/MM/AAAA"
-                   inputmode="numeric" autocomplete="off">
-          </div>
           <button type="submit">Générer les manquants</button>
         </div>
         <p class="status" role="status"></p>
