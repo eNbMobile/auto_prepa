@@ -1,0 +1,57 @@
+name: Manquants
+
+# Surveille le dossier Drive GITHUB/Manquants : chaque fichier
+# substitutions_shortages_list_AAAAMMJJ (.csv ou .xlsx) déposé ou remplacé y
+# est converti en manquants_AAAAMMJJ.pdf (même dossier).
+on:
+  schedule:
+    - cron: "*/10 6-21 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Régénérer tous les PDF, même à jour"
+        type: boolean
+        default: false
+
+concurrency:
+  group: manquants
+  cancel-in-progress: false
+
+jobs:
+  manquants:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Installer Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Installer les dépendances pip
+        run: pip install -r requirements.txt
+
+      - name: Générer les PDF des manquants
+        env:
+          GOOGLE_TOKEN_JSON:      ${{ secrets.GOOGLE_TOKEN_JSON }}
+          DRIVE_CONFIG_FOLDER_ID: ${{ secrets.DRIVE_CONFIG_FOLDER_ID }}
+          BOOTSTRAP_LOCAL: "1"
+          WORK_DIR: "v 4.0.0"
+          FORCE: ${{ inputs.force }}
+        run: python3 bootstrap.py manquants.py $([ "$FORCE" = "true" ] && echo --force)
+
+      - name: Mettre à jour GOOGLE_TOKEN_JSON si rafraîchi
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          TOKEN_FILE="$HOME/.auto_prepa_token.json"
+          if [ -f "$TOKEN_FILE" ]; then
+            gh secret set GOOGLE_TOKEN_JSON \
+              --body "$(cat "$TOKEN_FILE")" \
+              --repo "${{ github.repository }}"
+          fi
