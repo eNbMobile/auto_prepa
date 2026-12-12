@@ -17,8 +17,8 @@ Le rayon vient de chemin_prepa_ramasse.csv (config Drive) : adresse magasin
 (gencod_nomenclatures.csv, plus long préfixe commun), sinon adresse réserve.
 
 Archives dans MobUDrive_Config/Archives/manquants/MM_AAAA/ :
-manquants_JJ_MM.csv (fichier source tel quel) et
-manquants_preparateurs_JJ_MM.csv (quantités et CA manquants par
+manquants_JJ_MM.csv (fichier source tel quel), manquants_JJ_MM.pdf
+(sauvegarde du PDF généré) et manquants_preparateurs_JJ_MM.csv (quantités et CA manquants par
 préparateur, tous rayons). Les noms des préparateurs ne sont jamais imprimés dans
 les logs ; les noms des clients ne sont pas lus.
 
@@ -540,6 +540,10 @@ def main_drive():
                  "text/csv" if nom_brut.endswith(".csv") else
                  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         print(f"  {nom_brut} déposé dans Archives/{DOSSIER_ARCHIVE}/{m}_{a}.")
+        # Sauvegarde du PDF généré.
+        nom_pdf_archive = f"manquants_{j}_{m}.pdf"
+        _deposer(svc, chemin_pdf, mois, nom_pdf_archive, "application/pdf")
+        print(f"  {nom_pdf_archive} déposé dans Archives/{DOSSIER_ARCHIVE}/{m}_{a}.")
     return 0
 
 
