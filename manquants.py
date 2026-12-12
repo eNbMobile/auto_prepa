@@ -6,7 +6,8 @@ dossier Drive GITHUB/Manquants) en PDF « manquants_AAAAMMJJ.pdf » déposé dan
 le même dossier. Lancé à la main depuis les tableaux de bord wf / wf2.
 
 Contenu du PDF, pour les rayons ELDPH seulement (épicerie sucrée, épicerie
-salée, liquides, DPH) et les produits dont le rayon est inconnu :
+salée, liquides, DPH) ; les produits au rayon inconnu sont ignorés (sauf
+hygiène/entretien reconnus au libellé, classés en DPH) :
   code-barres EAN13 scannable + EAN, libellé, promo, prix unitaire, quantité
   manquante (à collecter - collectée), type de manquant.
 Les lignes d'un même EAN sont regroupées, triées par quantité manquante
@@ -234,7 +235,7 @@ def charger_rayons():
 
 
 # Produits sans adresse ni nomenclature (« inconnus ») : rayon DPH reconnu
-# au libellé (hygiène, beauté, entretien), sinon « Rayon inconnu ».
+# au libellé (hygiène, beauté, entretien), sinon ignorés dans le PDF.
 _RE_DPH = re.compile(
     r"\b(shampo+ing|apr[eè]s[- ]shampo+ing|gel douche|douche|savon|dentifrice|brosse [àa] dents|"
     r"d[ée]odorant|coloration|rasoirs?|lames|mousse [àa] raser|cr[eè]me (mains|visage|corps)|"
@@ -255,17 +256,16 @@ def rayon_produit(rayon_de, ean, libelle):
 
 def par_rayon(produits, rayon_de):
     """{lettre: [produits triés par quantité manquante décroissante]} pour les
-    rayons du PDF (RAYONS_PDF, dans cet ordre) puis les produits au rayon
-    inconnu ; les autres rayons sont écartés."""
+    rayons du PDF (RAYONS_PDF, dans cet ordre) ; les autres rayons et les
+    produits au rayon inconnu sont écartés."""
     rayons = {}
     for p in produits.values():
         lettre = rayon_produit(rayon_de, p["ean"], p["libelle"])
-        if lettre in RAYONS_PDF or lettre == SANS_RAYON:
+        if lettre in RAYONS_PDF:
             rayons.setdefault(lettre, []).append(p)
     for liste in rayons.values():
         liste.sort(key=lambda p: (-p["qte"], p["libelle"]))
-    ordre = list(RAYONS_PDF) + [SANS_RAYON]
-    return {l: rayons[l] for l in ordre if l in rayons}
+    return {l: rayons[l] for l in RAYONS_PDF if l in rayons}
 
 
 def nom_rayon(lettre):
