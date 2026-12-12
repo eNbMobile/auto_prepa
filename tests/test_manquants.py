@@ -48,9 +48,9 @@ class TestManquants(unittest.TestCase):
     def test_rayons_eldph_seulement(self):
         produits = m.regrouper(m.lire_manquants(self._fichier()))
         rayons = m.par_rayon(produits, RAYONS.get)
-        # Ordre ELDPH (épicerie sucrée, salée, liquides, DPH) puis rayon inconnu ;
-        # la boucherie (P) n'apparaît pas.
-        self.assertEqual(list(rayons), ["L", "J", m.SANS_RAYON])
+        # Ordre ELDPH (épicerie sucrée, salée, liquides, DPH) ; la boucherie (P)
+        # et le rayon inconnu n'apparaissent pas.
+        self.assertEqual(list(rayons), ["L", "J"])
         self.assertEqual(m.nom_rayon("L"), "Épicerie sucrée")
         self.assertNotIn("L", m.nom_rayon("J"))
 
