@@ -16,10 +16,11 @@ Le rayon vient de chemin_prepa_ramasse.csv (config Drive) : adresse magasin
 (gencod_adresses.csv) si elle est dans le chemin, sinon nomenclature
 (gencod_nomenclatures.csv, plus long préfixe commun), sinon adresse réserve.
 
-Archives dans MobUDrive_Config/Archives/manquants/MM_AAAA/ :
-manquants_JJ_MM.csv (fichier source tel quel), manquants_JJ_MM.pdf
-(sauvegarde du PDF généré) et manquants_preparateurs_JJ_MM.csv (quantités et CA manquants par
-préparateur, tous rayons). Les noms des préparateurs ne sont jamais imprimés dans
+Archives dans MobUDrive_Config/Archives/manquants/ :
+  pdf/MM_AAAA/ : manquants_JJ_MM.csv (fichier source tel quel) et
+                 manquants_JJ_MM.pdf (sauvegarde du PDF généré) ;
+  préparateurs/MM_AAAA/ : manquants_preparateurs_JJ_MM.csv (quantités et CA
+                 manquants par préparateur, tous rayons). Les noms des préparateurs ne sont jamais imprimés dans
 les logs ; les noms des clients ne sont pas lus.
 
 Usage : python3 manquants.py   (fichier du dossier GITHUB/Manquants, le plus récent s'il y en a plusieurs)
@@ -40,7 +41,9 @@ from pied_de_page_pdf import canvas_pied_de_page
 PREFIXE_SOURCE = "substitutions_shortages_list"
 DOSSIER_GITHUB = "GITHUB"
 DOSSIER_MANQUANTS = "Manquants"
-DOSSIER_ARCHIVE = "manquants"  # MobUDrive_Config/Archives/manquants/MM_AAAA
+DOSSIER_ARCHIVE = "manquants"  # MobUDrive_Config/Archives/manquants
+SOUS_DOSSIER_PDF = "pdf"  # …/manquants/pdf/MM_AAAA : PDF + fichier source
+SOUS_DOSSIER_PREPARATEURS = "préparateurs"  # …/manquants/préparateurs/MM_AAAA
 
 # Rayons du PDF (lettres de chemin_prepa_ramasse.csv), dans l'ordre d'affichage.
 RAYONS_PDF = {
@@ -527,23 +530,34 @@ def main_drive():
     if nom_csv:
         archives = cs._get_or_create_subfolder_drive(svc, cs.DRIVE_CONFIG_FOLDER_ID, "Archives")
         manquants = archives and cs._get_or_create_subfolder_drive(svc, archives, DOSSIER_ARCHIVE)
-        mois = manquants and cs._get_or_create_subfolder_drive(svc, manquants, f"{m}_{a}")
-        confidentiel.masquer(archives, manquants, mois)
-        if not mois:
-            print(f"ERREUR : dossier Archives/{DOSSIER_ARCHIVE}/{m}_{a} introuvable.")
+        confidentiel.masquer(archives, manquants)
+
+        def dossier_mois(sous_dossier):
+            parent = manquants and cs._get_or_create_subfolder_drive(svc, manquants, sous_dossier)
+            mois = parent and cs._get_or_create_subfolder_drive(svc, parent, f"{m}_{a}")
+            confidentiel.masquer(parent, mois)
+            if not mois:
+                print(f"ERREUR : dossier Archives/{DOSSIER_ARCHIVE}/{sous_dossier}/{m}_{a} introuvable.")
+            return mois
+
+        mois_pdf = dossier_mois(SOUS_DOSSIER_PDF)
+        mois_prep = dossier_mois(SOUS_DOSSIER_PREPARATEURS)
+        if not (mois_pdf and mois_prep):
             return 1
-        _deposer(svc, chemin_csv, mois, nom_csv, "text/csv")
-        print(f"  {nom_csv} déposé dans Archives/{DOSSIER_ARCHIVE}/{m}_{a}.")
-        # Fichier source archivé tel quel (mêmes octets, même extension).
-        nom_brut = f"manquants_{j}_{m}{os.path.splitext(source['name'])[1].lower()}"
-        _deposer(svc, local, mois, nom_brut,
-                 "text/csv" if nom_brut.endswith(".csv") else
-                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-        print(f"  {nom_brut} déposé dans Archives/{DOSSIER_ARCHIVE}/{m}_{a}.")
+        rep_pdf = f"Archives/{DOSSIER_ARCHIVE}/{SOUS_DOSSIER_PDF}/{m}_{a}"
+        rep_prep = f"Archives/{DOSSIER_ARCHIVE}/{SOUS_DOSSIER_PREPARATEURS}/{m}_{a}"
         # Sauvegarde du PDF généré.
         nom_pdf_archive = f"manquants_{j}_{m}.pdf"
-        _deposer(svc, chemin_pdf, mois, nom_pdf_archive, "application/pdf")
-        print(f"  {nom_pdf_archive} déposé dans Archives/{DOSSIER_ARCHIVE}/{m}_{a}.")
+        _deposer(svc, chemin_pdf, mois_pdf, nom_pdf_archive, "application/pdf")
+        print(f"  {nom_pdf_archive} déposé dans {rep_pdf}.")
+        # Fichier source archivé tel quel (mêmes octets, même extension).
+        nom_brut = f"manquants_{j}_{m}{os.path.splitext(source['name'])[1].lower()}"
+        _deposer(svc, local, mois_pdf, nom_brut,
+                 "text/csv" if nom_brut.endswith(".csv") else
+                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        print(f"  {nom_brut} déposé dans {rep_pdf}.")
+        _deposer(svc, chemin_csv, mois_prep, nom_csv, "text/csv")
+        print(f"  {nom_csv} déposé dans {rep_prep}.")
     return 0
 
 
