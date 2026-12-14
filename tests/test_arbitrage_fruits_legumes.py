@@ -58,6 +58,13 @@ class TestClassification(unittest.TestCase):
         self.assertEqual(afl.classifier_fruit_legume(
             "Tomme de Brebis au Piment d'Espelette, Onetik"), (None, None))
 
+    def test_shampooing_a_l_avocat_non_concerne(self):
+        for libelle in (
+            "Shampooing Garnier ULTRA DOUX nutrition profonde huile d'avocat et beure de karité 300mL",
+            "Après-shampooing Garnier ULTRA DOUX nutrition profonde huile d'Avocat& beurre de Karité 250mL",
+        ):
+            self.assertEqual(afl.classifier_fruit_legume(libelle), (None, None))
+
     def test_boeuf_avec_oe_non_concerne(self):
         self.assertEqual(afl.classifier_fruit_legume("Bœuf carottes FRANCE"), (None, None))
 
