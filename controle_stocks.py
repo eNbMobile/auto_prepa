@@ -561,7 +561,10 @@ def rayon_gencod(gencod, nomenclatures, rayons_chemin):
     return meilleure_lettre
 
 
-_RE_QTY    = re.compile(r'^\s{0,8}(\d{1,3})\s{10,}(.+)')
+# Quantité en tête de ligne : son indentation varie d'un bon à l'autre selon
+# la largeur de la page (8 espaces d'habitude, 9 sur certains bons). Sans
+# confusion possible avec le gencod (au moins 8 chiffres).
+_RE_QTY    = re.compile(r'^\s{0,20}(\d{1,3})\s{10,}(.+)')
 _RE_GENCOD = re.compile(r'^\s{8,}(\d{8,13})(?!\d)')
 
 
