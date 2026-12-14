@@ -117,6 +117,20 @@ FROMAGE_MOTS = {
     "IRATY", "PARMESAN", "PECORINO", "MOZZARELLA", "FETA", "GOUDA", "EDAM",
 }
 
+# Hygiène, beauté et entretien : « Shampooing ... huile d'avocat » contient
+# un mot fruit mais n'est pas un fruit/légume frais. Un libellé contenant un
+# de ces mots n'est pas concerné par l'arbitrage.
+HYGIENE_MOTS = {
+    "SHAMPOOING", "SHAMPOOINGS", "SHAMPOING", "SHAMPOINGS", "APRES",
+    "CHEVEUX", "CAPILLAIRE", "MASQUE", "SOIN", "SOINS", "GEL", "DOUCHE",
+    "BAIN", "SAVON", "SAVONS", "DEODORANT", "DEO", "CREME", "LAIT",
+    "LOTION", "BAUME", "DENTIFRICE", "KARITE", "COSMETIQUE", "MAQUILLAGE",
+    "PARFUM", "EAU", "LESSIVE", "ADOUCISSANT", "NETTOYANT", "DETERGENT",
+    "LINGETTES", "LINGETTE", "VAISSELLE", "DESODORISANT", "BOUGIE",
+    "GARNIER", "DOP", "ELSEVE", "PANTENE", "DOVE", "NIVEA", "PALMOLIVE",
+    "TAHITI", "SANEX", "MIXA", "USHUAIA", "SCHWARZKOPF", "PETROLE", "HAHN",
+}
+
 PAYS = {
     "FRANCE", "ESPAGNE", "ITALIE", "MAROC", "PORTUGAL", "PAYS-BAS",
     "HOLLANDE", "BELGIQUE", "ALLEMAGNE", "GRECE", "EGYPTE", "TUNISIE",
@@ -152,7 +166,8 @@ def classifier_fruit_legume(libelle):
     norm = _normaliser(libelle)
 
     if (any(re.search(p, norm) for p in _PHRASES_POISSONNERIE)
-            or set(re.findall(r"[A-Z]+", norm)) & (POISSONNERIE_MOTS | VIANDE_SAUCE_MOTS | FROMAGE_MOTS)):
+            or set(re.findall(r"[A-Z]+", norm)) & (POISSONNERIE_MOTS | VIANDE_SAUCE_MOTS | FROMAGE_MOTS
+                                                 | HYGIENE_MOTS)):
         return None, None
 
     est_legume_phrase = any(re.search(p, norm) for p in _PHRASES_LEGUMES)
