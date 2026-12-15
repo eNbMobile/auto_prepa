@@ -17,6 +17,7 @@
 - **Fichiers de configuration lus par aut_prep** (Drive) : conserver exactement le nom attendu par le code et le format (encodage/BOM, fins de ligne CRLF, séparateur) ; vérifier le fichier après chaque modification.
 - **Vérifier l'état réel** des services et fichiers (Cloudflare, Shopopop, Drive) plutôt que se fier aux README ou à sa mémoire.
 - **Pas de question inutile** : si le message est clair, ou si la suite est évidente et réversible, agir puis rendre compte plutôt que demander confirmation.
+- **Réponses concises** : quand un workflow envoie déjà son résultat (mail, PDF, Drive), ne pas le récupérer ni le recopier dans la conversation ; dire seulement que c'est fait et où le trouver, en quelques lignes. Pas de résultat détaillé (tableau, liste brute) sauf demande explicite.
 - **Les envois passent en premier** : les mails (anticipation, alertes) passent avant les tâches secondaires (archivage…), qui ne doivent jamais les retarder ni les bloquer.
 
 ## Infrastructure
