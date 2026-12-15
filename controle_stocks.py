@@ -1334,13 +1334,14 @@ def upload_to_archive(local_path, subfolder, filename=None, root_id=None):
 # ─────────────────────────────────────────────────────────────────
 
 def _construire_pdf_tableau(rows, titre_html, nom_pdf, complet=True, vms_map=None, diff=False,
-                            prevision_map=None):
+                            prevision_map=None, entetes=None):
     """Génère un PDF tableau pour la liste de lignes fournie. Retourne le chemin ou None.
 
     complet=True  : code-barres, libellé, J-1, ventes, théo, J, écart.
     complet=False : code-barres, libellé, stock du jour (+ ventes prévisionnelles et
                     stock restant si prevision_map fourni, + VMS si vms_map fourni).
     diff=True     : code-barres, libellé, J-1, J, différence (prioritaire sur complet).
+    entetes       : intitulés de colonnes remplaçant ceux par défaut (même nombre).
     """
     try:
         from reportlab.lib.pagesizes import A4
@@ -1397,6 +1398,8 @@ def _construire_pdf_tableau(rows, titre_html, nom_pdf, complet=True, vms_map=Non
     else:
         col_widths = [108, 366, 53]  # ≈ 527 pt
         hdr_txts = ['Code-barres', 'Libellé', 'Stock du jour']
+    if entetes:
+        hdr_txts = list(entetes)
     header_c = ParagraphStyle('hdr_c', parent=header_s, alignment=1)
     hdr = [Paragraph(t, header_s if i < 2 or not diff else header_c)
            for i, t in enumerate(hdr_txts)]

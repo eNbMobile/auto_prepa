@@ -1,0 +1,77 @@
+name: Ruptures avant mise en rayon
+
+# Stock du matin archivé d'un jour (par défaut la veille ouvrée) diminué des
+# ventes Drive de ce jour jusqu'au jour de fin inclus (par défaut aujourd'hui).
+# PDF par email des produits vendus dont le stock restant est ≤ 1 (négatif
+# possible) : probablement pris en magasin avant la mise en rayon de la
+# livraison, donc écart de stock à prévoir.
+
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "Jour du stock du matin (JJ/MM/AAAA) — vide : veille ouvrée"
+        required: false
+        type: string
+      au:
+        description: "Dernier jour de ventes inclus (JJ/MM/AAAA) — vide : aujourd'hui"
+        required: false
+        type: string
+      seuil:
+        description: "Stock restant maximal affiché"
+        required: false
+        default: "1"
+        type: string
+
+concurrency:
+  group: ruptures_avant_livraison
+  cancel-in-progress: false
+
+jobs:
+  ruptures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Installer Python et dépendances
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Installer poppler-utils avec cache
+        uses: awalsh128/cache-apt-pkgs-action@latest
+        with:
+          packages: poppler-utils
+          version: 1.0
+
+      - name: Installer les dépendances pip
+        run: pip install -r requirements.txt
+
+      - name: Calculer et envoyer les ruptures
+        env:
+          GOOGLE_TOKEN_JSON:      ${{ secrets.GOOGLE_TOKEN_JSON }}
+          DRIVE_CONFIG_FOLDER_ID: ${{ secrets.DRIVE_CONFIG_FOLDER_ID }}
+          WORK_DIR: "v 4.0.0"
+          DATE_DEBUT: ${{ inputs.date }}
+          DATE_FIN:   ${{ inputs.au }}
+          SEUIL:      ${{ inputs.seuil }}
+        run: |
+          ARGS="--seuil ${SEUIL:-1}"
+          [ -n "$DATE_DEBUT" ] && ARGS="$ARGS --date $DATE_DEBUT"
+          [ -n "$DATE_FIN" ] && ARGS="$ARGS --au $DATE_FIN"
+          python3 bootstrap.py ruptures_avant_livraison.py $ARGS
+
+      - name: Mettre à jour GOOGLE_TOKEN_JSON si rafraîchi
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          TOKEN_FILE="$HOME/.auto_prepa_token.json"
+          if [ -f "$TOKEN_FILE" ]; then
+            gh secret set GOOGLE_TOKEN_JSON \
+              --body "$(cat "$TOKEN_FILE")" \
+              --repo "${{ github.repository }}"
+          fi
