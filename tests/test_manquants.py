@@ -77,6 +77,21 @@ class TestManquants(unittest.TestCase):
         self.assertAlmostEqual(m.contenance_libelle("Crémant 75cl"), 0.75)
         self.assertIsNone(m.contenance_libelle("Cookie x3"))
 
+    def test_prix_a_la_piece(self):
+        ligne = lambda lib, prix: {"prix": prix, "libelle": lib, "poids": None, "a_collecter": 1}
+        self.assertAlmostEqual(m.prix_unitaire(ligne("Serviettes NANA, x12", "€0.17")), 2.04)
+        self.assertAlmostEqual(m.prix_unitaire(ligne("Lingettes 2x22", "€0.15")), 6.6)
+        self.assertAlmostEqual(m.prix_unitaire(ligne("Papier cadeau 1x10m 70g", "€3.49")), 3.49)
+        self.assertAlmostEqual(m.prix_unitaire(ligne("Mascara noir", "€12.50")), 12.5)
+
+    def test_prix_du_substituant(self):
+        base = {"promo": False, "poids": None, "type": "Substitution", "preparateur": "P",
+                "a_collecter": 1, "collectee": 0, "ean_subst": "", "libelle_subst": "",
+                "prix_subst": None}
+        lignes = [dict(base, ean="1", libelle="FRUITY PANDI", prix="€10.45/kg",
+                       ean_subst="2", libelle_subst="FRUITY PANDI", prix_subst=2.09)]
+        self.assertAlmostEqual(m.regrouper(lignes)["1"]["prix"], 2.09)
+
     def test_choisir_source(self):
         fichiers = [
             {"name": "substitutions_shortages_list_20261211.csv", "modifiedTime": "2026-12-11T16:00:00Z"},
