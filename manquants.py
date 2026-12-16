@@ -141,6 +141,9 @@ def lire_manquants(chemin):
             "collectee": _float(col(ligne, "quantité collectée")) or 0,
             "type": col(ligne, "type"),
             "preparateur": " ".join(col(ligne, "préparateur collecte").upper().split()),
+            "ean_subst": _ean(col(ligne, "ean substituant")),
+            "libelle_subst": col(ligne, "libellé substituant"),
+            "prix_subst": _float(col(ligne, "prix unitaire substituant")),
         })
     return resultat
 
@@ -175,15 +178,31 @@ def contenance_libelle(libelle):
     return max(candidats)[1]  # dernière contenance du libellé
 
 
+_RE_PIECES = re.compile(r"(?<![\d.,])(?:(\d+)\s*)?[x×]\s*(\d+)\b(?![.,]?\d*\s*(?:kg|g|cl|ml|l|m|cm)\b)", re.I)
+
+
+def nombre_pieces(libelle):
+    """Nombre de pièces lu dans le libellé (« x12 » → 12, « 2x22 » → 44,
+    « x4 » → 4). 1 si absent ; « 4x90g » ou « 1x10m » ne comptent pas."""
+    m = None
+    for m in _RE_PIECES.finditer(libelle):
+        pass
+    if not m:
+        return 1
+    return int(m.group(1) or 1) * int(m.group(2))
+
+
 def prix_unitaire(ligne):
     """Prix unitaire en € d'une ligne. Le fichier donne le plus souvent un
     prix au kg/L : il est converti avec le poids à collecter (produits à
-    poids variable) ou la contenance du libellé. None si impossible."""
+    poids variable) ou la contenance du libellé. Un prix sans unité est un
+    prix à la pièce : multiplié par le nombre de pièces du libellé
+    (serviettes « x12 » à 0,17 € → 2,04 €). None si impossible."""
     prix = _float(ligne["prix"])
     if prix is None:
         return None
     if "/" not in ligne["prix"]:
-        return prix
+        return prix * nombre_pieces(ligne["libelle"])
     if ligne["poids"] and ligne["a_collecter"]:
         return prix * ligne["poids"] / ligne["a_collecter"]
     contenance = contenance_libelle(ligne["libelle"])
@@ -197,6 +216,14 @@ def prix_unitaire(ligne):
 def regrouper(lignes):
     """Regroupe les lignes par EAN (quantités manquantes sommées par type).
     Retourne {ean: produit} ; seules les quantités manquantes > 0 comptent."""
+    # Prix connu par ailleurs dans le fichier : le même EAN proposé en
+    # substitution, ou un substituant au même libellé (autre parfum).
+    prix_ean, prix_libelle = {}, {}
+    for ligne in lignes:
+        if ligne.get("prix_subst") is not None:
+            if ligne.get("ean_subst"):
+                prix_ean.setdefault(ligne["ean_subst"], ligne["prix_subst"])
+            prix_libelle.setdefault(_norm(ligne.get("libelle_subst")), ligne["prix_subst"])
     produits = {}
     for ligne in lignes:
         manque = ligne["a_collecter"] - ligne["collectee"]
@@ -212,6 +239,9 @@ def regrouper(lignes):
         p["qte"] += manque
         type_ = ligne["type"] or "Autre"
         p["types"][type_] = p["types"].get(type_, 0) + manque
+    for p in produits.values():
+        if p["prix"] is None:
+            p["prix"] = prix_ean.get(p["ean"], prix_libelle.get(_norm(p["libelle"])))
     return produits
 
 
