@@ -358,6 +358,11 @@ const PAGE = `<!doctype html>
   .status a { color: inherit; }
   footer { text-align: center; margin-top: 28px; font-size: 0.85rem; }
   footer a { color: var(--muted); }
+  /* Grand écran : cartes côte à côte (2 ou 3 colonnes selon la largeur). */
+  @media (min-width: 1100px) {
+    .wrap { max-width: 1500px; }
+    .cards { grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); align-items: start; }
+  }
   @media (max-width: 520px) {
     .fields { flex-direction: column; align-items: stretch; }
     select, input[type=text], button { width: 100%; }
