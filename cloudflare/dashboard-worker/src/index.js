@@ -344,9 +344,10 @@ const PAGE = `<!doctype html>
   /* Grand écran : cartes côte à côte (2 ou 3 colonnes selon la largeur). */
   @media (min-width: 1100px) {
     .wrap { max-width: 1500px; }
-    /* Colonnes « maçonnerie » : chaque carte se place juste sous la précédente, sans trou. */
-    .cards { display: block; columns: 420px; column-gap: 18px; }
-    .cards > .card { break-inside: avoid; margin-bottom: 18px; }
+    /* 3 colonnes fixes (remplies par le script, voir COLONNES) : chaque carte
+       se place juste sous la précédente, sans trou. */
+    .cards.colonnes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; align-items: start; }
+    .colonne { display: grid; gap: 18px; }
   }
   @media (max-width: 520px) {
     .fields { flex-direction: column; align-items: stretch; }
@@ -559,6 +560,33 @@ const PAGE = `<!doctype html>
 </div>
 
 <script>
+// Grand écran : répartition des cartes en 3 colonnes (Manquants en bas à gauche).
+// Petit écran : ordre d'origine, une carte sous l'autre.
+(() => {
+  const COLONNES = [
+    ['controle_stocks', 'anticipation', 'manquants'],
+    ['generer_ventes', 'calculer_stocks_insuffisants'],
+    ['deplacer_commandes'],
+  ];
+  const conteneur = document.querySelector('.cards');
+  const cartes = [...conteneur.querySelectorAll('.card')];
+  const cle = (carte) => carte.querySelector('form[data-workflow]')?.dataset.workflow;
+  const grand = matchMedia('(min-width: 1100px)');
+  const disposer = () => {
+    conteneur.replaceChildren();
+    conteneur.classList.toggle('colonnes', grand.matches);
+    if (!grand.matches) { conteneur.append(...cartes); return; }
+    const cols = COLONNES.map(() => document.createElement('div'));
+    cols.forEach((c) => { c.className = 'colonne'; conteneur.append(c); });
+    for (const carte of cartes) {
+      const i = COLONNES.findIndex((liste) => liste.includes(cle(carte)));
+      cols[i === -1 ? 2 : i].append(carte);
+    }
+  };
+  grand.addEventListener('change', disposer);
+  disposer();
+})();
+
 document.querySelectorAll('select[data-date-toggle]').forEach((select) => {
   const wrap = select.closest('form').querySelector('.date-wrap');
   const sync = () => { wrap.hidden = !['date', 'dates'].includes(select.value); };
