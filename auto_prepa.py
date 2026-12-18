@@ -1347,6 +1347,22 @@ def enregistrer_commande_annulee(drive_svc, numero):
         print(f"    Inscription de {numero} au registre des annulations echouee : {e}")
 
 
+def retirer_commande_annulee(drive_svc, numero):
+    """Retire du registre Drive une commande inscrite a tort comme annulee
+    (ex. mail de modification alors que la commande a bien ete livree) : ses
+    ventes sont de nouveau comptees, et son BDC est remis dans le Drive par le
+    rattrapage Gmail de generer_ventes. Retourne True si elle y figurait."""
+    registre, file_id = _lire_registre_annulations(drive_svc)
+    if numero not in registre:
+        print(f"    Commande {numero} absente du registre des annulations.")
+        return False
+    del registre[numero]
+    if not _ecrire_registre_annulations(drive_svc, registre, file_id):
+        raise RuntimeError(f"Ecriture du registre des annulations echouee ({numero})")
+    print(f"    Commande {numero} retiree du registre des annulations.")
+    return True
+
+
 def commandes_annulees(drive_svc):
     """Numeros des commandes annulees/remplacees encore dans la fenetre de
     retention. Set vide si le registre est illisible (on retombe alors sur le
