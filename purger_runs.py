@@ -38,7 +38,7 @@ DUREE_MAX = timedelta(minutes=int(os.environ.get("DUREE_MAX_MIN", "330")))
 WORKFLOWS_CONSERVES = {
     "Contrôle Stocks", "Générer Ventes", "Analyse Mensuelle", "collecte_ean",
     "Cumul Ventes Semaine",
-    "Cumul Contrôle Stocks", "Deployer tableau de bord Cloudflare",
+    "Deployer tableau de bord Cloudflare",
     "Adresses inconnues", "Gmail watch",
     "Classement Paniers", "Purger anciens runs",
 }
