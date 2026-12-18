@@ -10,6 +10,11 @@ on:
         description: "Numéro de la commande à annuler"
         required: true
         type: string
+      reintegrer:
+        description: "Réintégrer la commande (annulée à tort) au lieu de l'annuler"
+        required: false
+        type: boolean
+        default: false
 
 # Meme groupe qu'auto_prepa : jamais en parallele d'un traitement de mails.
 concurrency:
@@ -45,7 +50,13 @@ jobs:
           WORK_DIR: "v 4.0.0"
           PYTHONUNBUFFERED:       "1"
           CDE_NUMERO: ${{ inputs.numero }}
-        run: python3 annuler_commande.py --numero "$CDE_NUMERO"
+          REINTEGRER: ${{ inputs.reintegrer }}
+        run: |
+          if [ "$REINTEGRER" = "true" ]; then
+            python3 annuler_commande.py --numero "$CDE_NUMERO" --reintegrer
+          else
+            python3 annuler_commande.py --numero "$CDE_NUMERO"
+          fi
 
       - name: Mettre à jour GOOGLE_TOKEN_JSON si rafraîchi
         continue-on-error: true

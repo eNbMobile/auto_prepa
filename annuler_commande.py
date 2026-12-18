@@ -5,7 +5,11 @@ Annule a la main une commande dont le mail d'annulation n'est jamais arrive
 ce mail (auto_prepa.annuler_commande) — retrait de l'anticipation, de
 LIVRAISON DRIVE, des bons de l'app, des archives et de l'avoir.
 
-Usage : python3 annuler_commande.py --numero N
+Avec --reintegrer : leve une annulation faite a tort (commande en realite
+livree) en retirant la commande du registre des annulations ; ses ventes
+sont de nouveau comptees a la prochaine generation des ventes.
+
+Usage : python3 annuler_commande.py --numero N [--reintegrer]
 Declenche par le workflow manuel annuler_commande.yml.
 """
 
@@ -32,6 +36,12 @@ def main():
     os.makedirs(ap.WORK_DIR, exist_ok=True)
     creds = ap.get_credentials()
     drive_svc = build("drive", "v3", credentials=creds)
+
+    if "--reintegrer" in sys.argv[1:]:
+        print(f"  Reintegration manuelle : cde {numero}")
+        ap.retirer_commande_annulee(drive_svc, numero)
+        return
+
     gmail_svc = build("gmail", "v1", credentials=creds)
     sheets_svc = build("sheets", "v4", credentials=creds)
     ap._charger_config(drive_svc)
