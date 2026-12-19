@@ -4,7 +4,7 @@ Le téléphone traite les commandes à la place de GitHub Actions, qui reste le
 secours automatique (voir `cloudflare/gmail-push-worker/README.md`).
 
 ```
-Mail → Pub/Sub → worker gmailpush ──▶ téléphone (tunnel Cloudflare) : run en quelques secondes
+Mail → Pub/Sub → worker gmailpush ──▶ téléphone (tunnel privé Cloudflare) : run en quelques secondes
                                   └─▶ GitHub Actions si le téléphone ne répond pas
 ```
 
@@ -24,31 +24,29 @@ curl -fsSL https://raw.githubusercontent.com/eNbMobile/auto_prepa/main/telephone
 nano ~/.auto_prepa.env
 ```
 
-## Tunnel Cloudflare
+## Tunnel privé (Workers VPC, sans domaine)
 
-Le relais écoute seulement sur le téléphone (127.0.0.1:8787) ; le tunnel le
-rend joignable par le worker sans rien ouvrir sur la box.
+Le relais écoute seulement sur le téléphone (127.0.0.1:8787). Le worker le
+joint par un tunnel Cloudflare privé (Workers VPC, gratuit pendant la bêta) :
+rien d'exposé sur Internet, pas de domaine, rien à ouvrir sur la box.
 
-```
-cloudflared tunnel login
-cloudflared tunnel create auto-prepa
-cloudflared tunnel route dns auto-prepa <sous-domaine choisi>
-```
+Dans le tableau de bord Cloudflare :
 
-Puis `~/.cloudflared/config.yml` :
-
-```
-tunnel: auto-prepa
-credentials-file: /data/data/com.termux/files/home/.cloudflared/<id du tunnel>.json
-ingress:
-  - service: http://127.0.0.1:8787
-```
+1. **Zero Trust → Réseaux → Tunnels → Créer un tunnel** (type Cloudflared),
+   nom `auto-prepa`. Copier le **jeton** affiché dans la commande
+   d'installation (la longue chaîne après `--token`) → `TUNNEL_TOKEN` dans
+   `~/.auto_prepa.env`. Ne pas ajouter de nom d'hôte public.
+2. **Workers & Pages → VPC → VPC Services → Create** : nom `telephone`,
+   tunnel `auto-prepa`, hôte `127.0.0.1`, port HTTP `8787`. Noter le
+   **Service ID**.
+3. Le jeton d'API `CLOUDFLARE_API_TOKEN` du dépôt doit avoir la permission
+   **Connectivity Directory : Bind** (sinon le déploiement échoue).
 
 ## Activation
 
 1. Lancer : `~/.termux/boot/auto_prepa.sh` (ensuite automatique au démarrage).
-2. Dans le dépôt GitHub, secrets `TELEPHONE_URL` (adresse du tunnel, en https)
-   et `TELEPHONE_TOKEN` (le même que dans `~/.auto_prepa.env`).
+2. Dans le dépôt GitHub, secrets `TELEPHONE_VPC_ID` (le Service ID) et
+   `TELEPHONE_TOKEN` (le même que dans `~/.auto_prepa.env`).
 3. Actions → **Deployer tableau de bord Cloudflare** → Run workflow.
 
 Pour revenir à GitHub seul : éteindre le relais ; sans battement, le worker

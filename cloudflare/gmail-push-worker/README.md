@@ -57,20 +57,20 @@ Email reçu dans Gmail
 
 ## Téléphone (Note 10+) en exécutant principal (facultatif)
 
-Si les secrets `TELEPHONE_URL` et `TELEPHONE_TOKEN` sont définis dans le dépôt (puis
-le workflow « Deployer tableau de bord Cloudflare » relancé), le worker confie
+Si le secret `TELEPHONE_VPC_ID` est défini (binding Workers VPC vers le
+tunnel privé du téléphone, voir `telephone/README.md`), le worker confie
 chaque run au téléphone avant GitHub :
 
 - le téléphone envoie `POST /battement?token=…` chaque minute ;
-- un run est envoyé en `POST <TELEPHONE_URL>/lancer` (en-tête
-  `Authorization: Bearer <TELEPHONE_TOKEN>`, corps = paramètres du
-  workflow_dispatch) ; le téléphone répond 2xx aussitôt, traite en tâche de fond
-  et signale sa fin par `/termine`, comme le workflow ;
+- un run lui est envoyé en `POST http://127.0.0.1:8787/lancer` par le binding
+  (en-tête `Authorization: Bearer <TELEPHONE_TOKEN>`, corps = paramètres du
+  workflow_dispatch) ; il répond 2xx aussitôt, traite en tâche de fond et
+  signale sa fin par `/termine`, comme le workflow ;
 - **GitHub reste le secours** : pas de battement depuis 3 min, pas de réponse
   2xx sous 5 s, ou cycle resté bloqué 20 min (alarme) → `workflow_dispatch`
   comme avant.
 
-Sans ces secrets, rien ne change : tout passe par GitHub Actions.
+Sans ce secret, rien ne change : tout passe par GitHub Actions.
 
 ## Mise en place (une seule fois, environ 15 min)
 
