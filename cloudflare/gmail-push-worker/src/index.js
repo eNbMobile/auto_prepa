@@ -40,6 +40,19 @@
  * (le run utile + un run de vérification rapide qui ne trouve plus rien à
  * faire) si des échos arrivent pendant que le premier tourne encore.
  *
+ * Exécutant principal : le Redmi (facultatif, inactif tant que le secret
+ * RELAIS_URL n'est pas défini). Quand un run doit être lancé, le worker
+ * l'envoie d'abord au Redmi (POST RELAIS_URL/lancer, en-tête
+ * Authorization: Bearer RELAIS_TOKEN, mêmes paramètres que le
+ * workflow_dispatch), qui l'accepte aussitôt (réponse 2xx) puis traite en
+ * tâche de fond et signale sa fin par /termine, comme le workflow. GitHub
+ * Actions reste le secours automatique :
+ *  - si le Redmi n'a pas envoyé de battement (POST /battement?token=…,
+ *    chaque minute) depuis DELAI_BATTEMENT_MS, on ne l'essaie même pas ;
+ *  - s'il ne répond pas 2xx sous DELAI_REPONSE_RELAIS_MS, on bascule ;
+ *  - le garde-fou anti-blocage (alarme) relance toujours sur GitHub : si un
+ *    cycle confié au Redmi ne s'est jamais terminé, on ne le lui redonne pas.
+ *
  * Déclencheurs planifiés (wrangler.toml) : renouvellement quotidien de la
  * surveillance Gmail (gmail_watch.yml). Le filet de sécurité toutes les
  * 10 minutes est désactivé (cron retiré de wrangler.toml) mais reste géré
@@ -52,6 +65,13 @@ const REF = 'main';
 // perdu (job planté, annulé...) : on ne reste pas bloqué indéfiniment. Le
 // job GitHub a un timeout de 15 min ; on laisse une marge confortable.
 const DELAI_BLOCAGE_MS = 20 * 60 * 1000;
+
+// Redmi considéré hors service sans battement depuis ce délai (il en envoie
+// un par minute) : on passe directement par GitHub.
+const DELAI_BATTEMENT_MS = 3 * 60 * 1000;
+// Le Redmi doit seulement accepter la demande (le traitement se fait ensuite
+// en tâche de fond) : au-delà de ce délai, on bascule sur GitHub.
+const DELAI_REPONSE_RELAIS_MS = 5000;
 
 async function lancer(env, fichier, inputs) {
   const reponse = await fetch(
@@ -71,6 +91,35 @@ async function lancer(env, fichier, inputs) {
   if (reponse.status === 204) return true;
   console.log(`dispatch ${fichier} : HTTP ${reponse.status} ${await reponse.text()}`);
   return false;
+}
+
+/**
+ * Lance un run aut_prep : d'abord sur le Redmi s'il est configuré et
+ * vivant, sinon (ou s'il ne répond pas) sur GitHub Actions.
+ * Renvoie { ok, executant } où executant vaut 'redmi' ou 'github'.
+ */
+async function declencher(env, inputs, battement) {
+  const vivant = battement && (Date.now() - battement) < DELAI_BATTEMENT_MS;
+  if (env.RELAIS_URL && vivant) {
+    try {
+      const reponse = await fetch(env.RELAIS_URL.replace(/\/+$/, '') + '/lancer', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${env.RELAIS_TOKEN || ''}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(inputs),
+        signal: AbortSignal.timeout(DELAI_REPONSE_RELAIS_MS),
+      });
+      if (reponse.ok) return { ok: true, executant: 'redmi' };
+      console.log(`Redmi : HTTP ${reponse.status} → bascule sur GitHub`);
+    } catch (err) {
+      console.log(`Redmi injoignable (${err && err.name}) → bascule sur GitHub`);
+    }
+  } else if (env.RELAIS_URL) {
+    console.log('Redmi sans battement récent → GitHub');
+  }
+  return { ok: await lancer(env, 'auto_prepa.yml', inputs), executant: 'github' };
 }
 
 /** Comparaison à temps constant (le jeton est le seul contrôle d'accès). */
@@ -94,17 +143,19 @@ export class Debounce {
   }
 
   async etat() {
-    const [lastHistoryId, inFlight, pending, startedAt] = await Promise.all([
+    const [lastHistoryId, inFlight, pending, startedAt, battement] = await Promise.all([
       this.ctx.storage.get('lastHistoryId'),
       this.ctx.storage.get('inFlight'),
       this.ctx.storage.get('pending'),
       this.ctx.storage.get('startedAt'),
+      this.ctx.storage.get('battement'),
     ]);
     return {
       lastHistoryId: lastHistoryId ?? null,
       inFlight: inFlight ?? false,
       pending: pending ?? false,
       startedAt: startedAt ?? 0,
+      battement: battement ?? 0,
     };
   }
 
@@ -139,7 +190,12 @@ export class Debounce {
       }
 
       await this.demarrer(now);
-      return Response.json({ action: 'lancer' });
+      return Response.json({ action: 'lancer', battement: e.battement });
+    }
+
+    if (url.pathname === '/battement') {
+      await this.ctx.storage.put('battement', now);
+      return Response.json({ action: 'ok' });
     }
 
     if (url.pathname === '/termine') {
@@ -149,7 +205,7 @@ export class Debounce {
       }
       if (e.pending) {
         await this.demarrer(now);
-        return Response.json({ action: 'relancer' });
+        return Response.json({ action: 'relancer', battement: e.battement });
       }
       await this.arreter();
       return Response.json({ action: 'rien' });
@@ -231,11 +287,11 @@ export default {
       // affichées par le run pour découper le délai de notification.
       const publie = corps.message.publishTime || corps.message.publish_time || '?';
       const recu = new Date().toISOString();
-      const ok = await lancer(env, 'auto_prepa.yml', {
+      const { ok, executant } = await declencher(env, {
         force: 'true', source: 'gmail',
         trace: `publiée ${publie.slice(11, 23)} | reçue par le worker ${recu.slice(11, 23)}`,
-      });
-      console.log(`${trace} → ${ok ? 'run lancé' : 'échec du lancement'}`);
+      }, decision.battement);
+      console.log(`${trace} → ${ok ? `run lancé (${executant})` : 'échec du lancement'}`);
       return new Response(null, { status: ok ? 204 : 502 });
     }
 
@@ -254,14 +310,21 @@ export default {
       })).json();
 
       if (decision.action === 'relancer') {
-        const ok = await lancer(env, 'auto_prepa.yml', {
+        const { ok, executant } = await declencher(env, {
           force: 'true', source: 'gmail-relance',
           trace: 'notification(s) reçue(s) pendant le run précédent',
-        });
-        console.log(`fin de run (historyId ${historyId ?? '?'}) → relance : ${ok ? 'ok' : 'échec'}`);
+        }, decision.battement);
+        console.log(`fin de run (historyId ${historyId ?? '?'}) → relance : ${ok ? `ok (${executant})` : 'échec'}`);
         return new Response(null, { status: ok ? 204 : 502 });
       }
       console.log(`fin de run (historyId ${historyId ?? '?'}) → ${decision.action}`);
+      return new Response(null, { status: 204 });
+    }
+
+    // Battement du Redmi (une fois par minute) : prouve qu'il est en service.
+    if (url.pathname === '/battement') {
+      if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
+      await debounce(env).fetch('https://debounce/battement', { method: 'POST' });
       return new Response(null, { status: 204 });
     }
 

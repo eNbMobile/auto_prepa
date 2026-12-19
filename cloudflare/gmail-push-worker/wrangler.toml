@@ -26,6 +26,10 @@ new_sqlite_classes = ["Debounce"]
 #   GH_TOKEN      token GitHub autorisé à lancer les workflows du dépôt
 #   PUBSUB_TOKEN  jeton secret présent dans l'URL de l'abonnement Pub/Sub,
 #                 et utilisé par auto_prepa.yml pour signaler /termine
+#   RELAIS_URL    (facultatif) adresse du Redmi (tunnel Cloudflare) : s'il est
+#                 défini et que le Redmi envoie ses battements, les runs lui
+#                 sont confiés en priorité, GitHub restant le secours
+#   RELAIS_TOKEN  (facultatif) jeton que le Redmi exige pour accepter un run
 
 # Logs conservés dans le tableau de bord Cloudflare (Observability → Logs) :
 # sans ça, un échec du lancement GitHub (jeton refusé…) est invisible.
