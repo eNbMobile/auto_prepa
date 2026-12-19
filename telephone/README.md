@@ -52,5 +52,10 @@ Dans le tableau de bord Cloudflare :
 Pour revenir à GitHub seul : éteindre le relais ; sans battement, le worker
 repasse sur GitHub en 3 min au plus.
 
+L'assemblage et le retrait d'anticipation déclenchés par un run du téléphone
+tournent aussi sur le téléphone (file `~/.auto_prepa/anticipation/`) ; en cas
+d'échec, ils sont repassés aux workflows GitHub correspondants.
+
 Journaux : `~/.auto_prepa/relais.log` (service) et `~/.auto_prepa/logs/`
-(un fichier par run, gardés sur le téléphone uniquement).
+(un fichier par run, `-anticipation` pour l'anticipation, gardés sur le
+téléphone uniquement).
