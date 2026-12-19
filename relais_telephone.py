@@ -113,7 +113,18 @@ def signaler_fin():
 
 
 def relancer_sur_github(raison):
-    """Secours : le même run sur GitHub Actions, qui signalera la fin au worker."""
+    """Secours : le même run sur GitHub Actions, qui signalera la fin au worker.
+    D'abord par le worker (son jeton GitHub), sinon directement avec GH_PAT.
+    Si les deux échouent, la fin est signalée pour ne pas bloquer le worker :
+    le run échoué reste visible dans le journal."""
+    try:
+        reponse = _post(url_worker("/secours"), {"raison": raison})
+        journal(f"secours GitHub demandé au worker ({raison}) : HTTP {reponse.status}")
+        return True
+    except urllib.error.HTTPError as e:
+        journal(f"secours par le worker refusé (HTTP {e.code}) : essai direct")
+    except Exception as e:
+        journal(f"secours par le worker impossible ({type(e).__name__}) : essai direct")
     try:
         reponse = _post(
             f"https://api.github.com/repos/{DEPOT}/actions/workflows/auto_prepa.yml/dispatches",
@@ -123,6 +134,10 @@ def relancer_sur_github(raison):
         )
         journal(f"relancé sur GitHub ({raison}) : HTTP {reponse.status}")
         return True
+    except urllib.error.HTTPError as e:
+        journal(f"relance GitHub impossible (HTTP {e.code}) : signalement de fin quand même")
+        signaler_fin()
+        return False
     except Exception as e:
         journal(f"relance GitHub impossible ({type(e).__name__}) : signalement de fin quand même")
         signaler_fin()
