@@ -327,6 +327,21 @@ export default {
       return new Response(null, { status: 204 });
     }
 
+    // Secours demandé par le téléphone quand un run y a échoué : relance sur
+    // GitHub avec le jeton du worker. Le cycle reste "en cours" : c'est le run
+    // GitHub qui signalera /termine (garde-fou de 20 min sinon).
+    if (url.pathname === '/secours') {
+      if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
+      let corps = {};
+      try { corps = await request.json(); } catch {}
+      const ok = await lancer(env, 'auto_prepa.yml', {
+        force: 'true', source: 'telephone-echec',
+        trace: String((corps && corps.raison) || 'échec sur le téléphone').slice(0, 200),
+      });
+      console.log(`secours demandé par le téléphone → GitHub : ${ok ? 'ok' : 'échec'}`);
+      return new Response(null, { status: ok ? 204 : 502 });
+    }
+
     // Battement du téléphone (une fois par minute) : prouve qu'il est en service.
     if (url.pathname === '/battement') {
       if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });

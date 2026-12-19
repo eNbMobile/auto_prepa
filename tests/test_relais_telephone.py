@@ -71,3 +71,30 @@ def test_echec_relance_sur_github(monkeypatch, tmp_path):
     monkeypatch.setattr(rt.subprocess, "run", lambda *a, **k: Resultat(0))
     rt.executer_run({"source": "gmail"})
     assert appels == ["github", "termine"]
+
+
+def test_secours_passe_par_le_worker_puis_direct(monkeypatch):
+    import urllib.error
+
+    class Rep:
+        status = 204
+
+    appels = []
+
+    def faux_post(url, corps, entetes=None, timeout=15):
+        appels.append("worker" if "/secours" in url else "github")
+        if etat[appels[-1]] == "ko":
+            raise urllib.error.HTTPError(url, 403, "refus", {}, None)
+        return Rep()
+
+    monkeypatch.setattr(rt, "_post", faux_post)
+    monkeypatch.setattr(rt, "signaler_fin", lambda: appels.append("termine"))
+
+    etat = {"worker": "ok", "github": "ok"}
+    assert rt.relancer_sur_github("x") and appels == ["worker"]
+
+    appels.clear(); etat = {"worker": "ko", "github": "ok"}
+    assert rt.relancer_sur_github("x") and appels == ["worker", "github"]
+
+    appels.clear(); etat = {"worker": "ko", "github": "ko"}
+    assert not rt.relancer_sur_github("x") and appels == ["worker", "github", "termine"]
