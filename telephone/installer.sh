@@ -31,6 +31,8 @@ DRIVE_CONFIG_FOLDER_ID=''
 GH_PAT=''
 GMAIL_PUSH_TOKEN=''
 TELEPHONE_TOKEN=''
+# Jeton du tunnel (Zero Trust → Réseaux → Tunnels → auto-prepa → jeton)
+TUNNEL_TOKEN=''
 CONF
   chmod 600 ~/.auto_prepa.env
   echo "   → à remplir : nano ~/.auto_prepa.env"
@@ -44,5 +46,5 @@ cp ~/auto_prepa/telephone/lancer.sh ~/.termux/boot/auto_prepa.sh
 chmod +x ~/.termux/boot/auto_prepa.sh
 
 echo
-echo "Terminé. Reste : remplir ~/.auto_prepa.env, configurer le tunnel"
-echo "(voir telephone/README.md), puis : ~/.termux/boot/auto_prepa.sh"
+echo "Terminé. Reste : remplir ~/.auto_prepa.env (voir telephone/README.md),"
+echo "puis : ~/.termux/boot/auto_prepa.sh"

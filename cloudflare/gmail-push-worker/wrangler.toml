@@ -26,10 +26,10 @@ new_sqlite_classes = ["Debounce"]
 #   GH_TOKEN      token GitHub autorisé à lancer les workflows du dépôt
 #   PUBSUB_TOKEN  jeton secret présent dans l'URL de l'abonnement Pub/Sub,
 #                 et utilisé par auto_prepa.yml pour signaler /termine
-#   RELAIS_URL    (facultatif) adresse du téléphone (tunnel Cloudflare) : s'il est
-#                 défini et que le téléphone envoie ses battements, les runs lui
-#                 sont confiés en priorité, GitHub restant le secours
 #   RELAIS_TOKEN  (facultatif) jeton que le téléphone exige pour accepter un run
+# Binding Workers VPC « TELEPHONE » (facultatif) : ajouté au déploiement par
+# deploy_tableau_de_bord.yml quand le secret TELEPHONE_VPC_ID est défini
+# (voir telephone/README.md). Sans lui, tout passe par GitHub Actions.
 
 # Logs conservés dans le tableau de bord Cloudflare (Observability → Logs) :
 # sans ça, un échec du lancement GitHub (jeton refusé…) est invisible.

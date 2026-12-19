@@ -88,7 +88,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           GH_TOKEN:              ${{ secrets.WF_GH_TOKEN }}
           PUBSUB_TOKEN:          ${{ secrets.GMAIL_PUSH_TOKEN }}
-          RELAIS_URL:            ${{ secrets.TELEPHONE_URL }}
+          TELEPHONE_VPC_ID:      ${{ secrets.TELEPHONE_VPC_ID }}
           RELAIS_TOKEN:          ${{ secrets.TELEPHONE_TOKEN }}
         working-directory: cloudflare/gmail-push-worker
         run: |
@@ -96,17 +96,23 @@ jobs:
             echo "::error::Secrets CLOUDFLARE_API_TOKEN et/ou CLOUDFLARE_ACCOUNT_ID absents du dépôt."
             exit 1
           fi
-          npx --yes wrangler@3.114.0 deploy
+          # Téléphone (facultatif) : binding Workers VPC ajouté seulement si le
+          # secret TELEPHONE_VPC_ID existe (les bindings VPC demandent Wrangler 4).
+          WRANGLER=wrangler@3.114.0
+          if [ -n "$TELEPHONE_VPC_ID" ]; then
+            printf '\n[[vpc_services]]\nbinding = "TELEPHONE"\nservice_id = "%s"\n' "$TELEPHONE_VPC_ID" >> wrangler.toml
+            WRANGLER=wrangler@4
+          fi
+          npx --yes $WRANGLER deploy
           if [ -n "$GH_TOKEN" ]; then
-            printf '%s' "$GH_TOKEN" | npx --yes wrangler@3.114.0 secret put GH_TOKEN
+            printf '%s' "$GH_TOKEN" | npx --yes $WRANGLER secret put GH_TOKEN
           fi
           if [ -n "$PUBSUB_TOKEN" ]; then
-            printf '%s' "$PUBSUB_TOKEN" | npx --yes wrangler@3.114.0 secret put PUBSUB_TOKEN
+            printf '%s' "$PUBSUB_TOKEN" | npx --yes $WRANGLER secret put PUBSUB_TOKEN
           else
             echo "::warning::Secret GMAIL_PUSH_TOKEN absent : le worker refusera les notifications Pub/Sub tant qu'il n'est pas défini."
           fi
           # Téléphone (facultatif) : sans ces secrets, tout reste sur GitHub Actions.
-          if [ -n "$RELAIS_URL" ] && [ -n "$RELAIS_TOKEN" ]; then
-            printf '%s' "$RELAIS_URL" | npx --yes wrangler@3.114.0 secret put RELAIS_URL
-            printf '%s' "$RELAIS_TOKEN" | npx --yes wrangler@3.114.0 secret put RELAIS_TOKEN
+          if [ -n "$RELAIS_TOKEN" ]; then
+            printf '%s' "$RELAIS_TOKEN" | npx --yes $WRANGLER secret put RELAIS_TOKEN
           fi

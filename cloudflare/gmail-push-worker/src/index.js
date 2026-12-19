@@ -40,9 +40,11 @@
  * (le run utile + un run de vérification rapide qui ne trouve plus rien à
  * faire) si des échos arrivent pendant que le premier tourne encore.
  *
- * Exécutant principal : le téléphone, Note 10+ (facultatif, inactif tant que le secret
- * RELAIS_URL n'est pas défini). Quand un run doit être lancé, le worker
- * l'envoie d'abord au téléphone (POST RELAIS_URL/lancer, en-tête
+ * Exécutant principal : le téléphone, Note 10+ (facultatif, inactif tant que
+ * le binding Workers VPC « TELEPHONE » n'est pas configuré : voir
+ * telephone/README.md). Le téléphone est joint par un tunnel Cloudflare privé,
+ * sans domaine ni adresse publique. Quand un run doit être lancé, le worker
+ * l'envoie d'abord au téléphone (POST http://127.0.0.1:8787/lancer, en-tête
  * Authorization: Bearer RELAIS_TOKEN, mêmes paramètres que le
  * workflow_dispatch), qui l'accepte aussitôt (réponse 2xx) puis traite en
  * tâche de fond et signale sa fin par /termine, comme le workflow. GitHub
@@ -69,6 +71,8 @@ const DELAI_BLOCAGE_MS = 20 * 60 * 1000;
 // Téléphone considéré hors service sans battement depuis ce délai (il en envoie
 // un par minute) : on passe directement par GitHub.
 const DELAI_BATTEMENT_MS = 3 * 60 * 1000;
+// Adresse du relais vue depuis le tunnel (cloudflared tourne sur le téléphone).
+const URL_TELEPHONE = 'http://127.0.0.1:8787/lancer';
 // Le téléphone doit seulement accepter la demande (le traitement se fait ensuite
 // en tâche de fond) : au-delà de ce délai, on bascule sur GitHub.
 const DELAI_REPONSE_RELAIS_MS = 5000;
@@ -100,23 +104,25 @@ async function lancer(env, fichier, inputs) {
  */
 async function declencher(env, inputs, battement) {
   const vivant = battement && (Date.now() - battement) < DELAI_BATTEMENT_MS;
-  if (env.RELAIS_URL && vivant) {
+  if (env.TELEPHONE && vivant) {
     try {
-      const reponse = await fetch(env.RELAIS_URL.replace(/\/+$/, '') + '/lancer', {
+      const delai = new Promise((_, refus) => setTimeout(
+        () => refus(Object.assign(new Error('délai'), { name: 'TimeoutError' })),
+        DELAI_REPONSE_RELAIS_MS));
+      const reponse = await Promise.race([delai, env.TELEPHONE.fetch(URL_TELEPHONE, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${env.RELAIS_TOKEN || ''}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(inputs),
-        signal: AbortSignal.timeout(DELAI_REPONSE_RELAIS_MS),
-      });
+      })]);
       if (reponse.ok) return { ok: true, executant: 'telephone' };
       console.log(`téléphone : HTTP ${reponse.status} → bascule sur GitHub`);
     } catch (err) {
       console.log(`téléphone injoignable (${err && err.name}) → bascule sur GitHub`);
     }
-  } else if (env.RELAIS_URL) {
+  } else if (env.TELEPHONE) {
     console.log('téléphone sans battement récent → GitHub');
   }
   return { ok: await lancer(env, 'auto_prepa.yml', inputs), executant: 'github' };
