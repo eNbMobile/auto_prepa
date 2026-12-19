@@ -20,7 +20,7 @@ Mail → Pub/Sub → worker gmailpush ──▶ téléphone (tunnel privé Cloud
 Dans Termux :
 
 ```
-curl -fsSL https://raw.githubusercontent.com/eNbMobile/auto_prepa/main/telephone/installer.sh | bash
+curl -fsSLO https://raw.githubusercontent.com/eNbMobile/auto_prepa/main/telephone/installer.sh && bash installer.sh
 nano ~/.auto_prepa.env
 ```
 

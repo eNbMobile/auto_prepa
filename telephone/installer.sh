@@ -1,14 +1,16 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # Installation du relais aut_prep sur le téléphone (Termux, depuis F-Droid).
-# À lancer une fois :
-#   curl -fsSL https://raw.githubusercontent.com/eNbMobile/auto_prepa/main/telephone/installer.sh | bash
+# À lancer une fois (télécharger PUIS exécuter : avec « curl | bash », pkg
+# lit l'entrée standard et avale la suite du script) :
+#   curl -fsSLO https://raw.githubusercontent.com/eNbMobile/auto_prepa/main/telephone/installer.sh && bash installer.sh
 # Relançable sans risque (met à jour ce qui est déjà installé).
 set -e
 
 echo "1/5 Paquets Termux"
-pkg update -y
+# </dev/null : aucune question de pkg ne doit lire la suite du script.
+pkg update -y </dev/null
 pkg install -y python git poppler cloudflared termux-api python-pillow \
-  clang make libjpeg-turbo freetype
+  clang make libjpeg-turbo freetype </dev/null
 
 echo "2/5 Code du dépôt"
 if [ -d ~/auto_prepa/.git ]; then
