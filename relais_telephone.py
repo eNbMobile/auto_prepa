@@ -13,7 +13,10 @@ workflow_dispatch) avant de passer par GitHub. Ce service :
   - en cas d'échec ou de dépassement de 15 min, relance le run sur GitHub
     Actions (qui signalera lui-même la fin au worker) ;
   - envoie un battement au worker chaque minute : sans battement depuis
-    3 min, le worker passe directement par GitHub.
+    3 min, le worker passe directement par GitHub ;
+  - exécute aussi l'assemblage et le retrait d'anticipation qu'aut_prep lui
+    confie (dossier ANTICIPATION_LOCALE), un à la fois, et les repasse à
+    GitHub (repository_dispatch) en cas d'échec.
 
 Configuration (variables d'environnement, chargées depuis ~/.auto_prepa.env
 par telephone/lancer.sh) : GOOGLE_TOKEN_JSON, DRIVE_CONFIG_FOLDER_ID, GH_PAT,
@@ -44,6 +47,12 @@ PORT = int(os.environ.get("RELAIS_PORT", "8787"))
 DOSSIER_ETAT = os.path.expanduser("~/.auto_prepa")
 DOSSIER_CACHE = os.path.join(DOSSIER_ETAT, "config_cache")
 DOSSIER_LOGS = os.path.join(DOSSIER_ETAT, "logs")
+DOSSIER_ANTICIPATION = os.path.join(DOSSIER_ETAT, "anticipation")
+SCRIPTS_ANTICIPATION = {
+    "anticipation_assemble": "assembler_anticipation.py",
+    "anticipation_retirer": "retirer_anticipation.py",
+}
+DUREE_MAX_ANTICIPATION_S = 10 * 60  # timeout-minutes des workflows d'anticipation
 DUREE_MAX_RUN_S = 15 * 60          # timeout-minutes du job GitHub
 INTERVALLE_BATTEMENT_S = 60
 LOGS_GARDES = 200                  # derniers logs de run conservés
@@ -153,12 +162,15 @@ def mettre_a_jour_code():
         pass  # pas de réseau GitHub : on tourne avec la version locale
 
 
-def fichier_log():
+def fichier_log(suffixe=""):
     os.makedirs(DOSSIER_LOGS, exist_ok=True)
     anciens = sorted(os.listdir(DOSSIER_LOGS))
     for nom in anciens[:max(0, len(anciens) - LOGS_GARDES + 1)]:
-        os.remove(os.path.join(DOSSIER_LOGS, nom))
-    return os.path.join(DOSSIER_LOGS, time.strftime("%Y%m%d-%H%M%S") + ".log")
+        try:
+            os.remove(os.path.join(DOSSIER_LOGS, nom))
+        except OSError:
+            pass
+    return os.path.join(DOSSIER_LOGS, time.strftime("%Y%m%d-%H%M%S") + suffixe + ".log")
 
 
 def executer_run(demande):
@@ -173,6 +185,7 @@ def executer_run(demande):
         "MOTEUR_PREPA": os.environ.get("MOTEUR_PREPA", "python"),
         "PYTHONUNBUFFERED": "1",
         "GITHUB_REPOSITORY": DEPOT,
+        "ANTICIPATION_LOCALE": DOSSIER_ANTICIPATION,
     }
     env.pop("GITHUB_OUTPUT", None)
     debut = time.time()
@@ -208,6 +221,74 @@ def boucle_runs(file_runs, arret):
         except Exception as e:
             journal(f"erreur inattendue ({type(e).__name__})")
             relancer_sur_github("erreur inattendue du relais")
+
+
+# ── Anticipation (assemblage / retrait) ─────────────────────────────────────
+
+def dispatch_github(demande):
+    """Secours : le workflow d'anticipation correspondant sur GitHub."""
+    try:
+        reponse = _post(
+            f"https://api.github.com/repos/{DEPOT}/dispatches", demande,
+            {"Authorization": f"Bearer {os.environ.get('GH_PAT', '')}",
+             "Accept": "application/vnd.github+json"},
+        )
+        journal(f"{demande['event_type']} repassé à GitHub : HTTP {reponse.status}")
+    except urllib.error.HTTPError as e:
+        journal(f"{demande['event_type']} non repassé à GitHub (HTTP {e.code})")
+    except Exception as e:
+        journal(f"{demande['event_type']} non repassé à GitHub ({type(e).__name__})")
+
+
+def executer_anticipation(chemin):
+    """Exécute une demande déposée par aut_prep, comme le workflow GitHub
+    correspondant, puis la retire de la file (même en cas d'échec : elle est
+    alors repassée à GitHub, et l'assemblage suivant rattrape de toute façon
+    les commandes oubliées)."""
+    try:
+        with open(chemin, encoding="utf-8") as f:
+            demande = json.load(f)
+        script = SCRIPTS_ANTICIPATION[demande["event_type"]]
+        p = demande["client_payload"]
+        args = ["--numero", str(p["numero"]), "--jour", p["dossier_jj_mm"], "--mois", p["dossier_mm_aaaa"]]
+        if p.get("regenerer"):
+            args.append("--regenerer")
+    except Exception as e:
+        journal(f"demande d'anticipation illisible ({type(e).__name__}) : ignorée")
+        os.remove(chemin)
+        return
+    work_dir = tempfile.mkdtemp(prefix="aut_prep_antici_")
+    env = {**os.environ, "WORK_DIR": work_dir, "PYTHONUNBUFFERED": "1"}
+    debut = time.time()
+    try:
+        with open(fichier_log("-anticipation"), "w") as log:
+            code = subprocess.run(
+                [sys.executable, os.path.join(ICI, script), *args],
+                cwd=ICI, env=env, stdout=log, stderr=subprocess.STDOUT,
+                timeout=DUREE_MAX_ANTICIPATION_S,
+            ).returncode
+    except subprocess.TimeoutExpired:
+        code = "timeout"
+    except Exception as e:
+        code = type(e).__name__
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+    journal(f"{demande['event_type']} terminé : code {code} en {round(time.time() - debut)} s")
+    if code != 0:
+        dispatch_github(demande)
+    os.remove(chemin)
+
+
+def boucle_anticipation(arret):
+    os.makedirs(DOSSIER_ANTICIPATION, exist_ok=True)
+    while not arret.is_set():
+        try:
+            for nom in sorted(os.listdir(DOSSIER_ANTICIPATION)):
+                if nom.endswith(".json"):
+                    executer_anticipation(os.path.join(DOSSIER_ANTICIPATION, nom))
+        except Exception as e:
+            journal(f"erreur inattendue (anticipation, {type(e).__name__})")
+        arret.wait(2)
 
 
 # ── Serveur HTTP ─────────────────────────────────────────────────────────────
@@ -275,6 +356,7 @@ def main():
     file_runs = queue.Queue()
     threading.Thread(target=boucle_battement, args=(arret,), daemon=True).start()
     threading.Thread(target=boucle_runs, args=(file_runs, arret), daemon=True).start()
+    threading.Thread(target=boucle_anticipation, args=(arret,), daemon=True).start()
     serveur = ThreadingHTTPServer(("127.0.0.1", PORT), creer_gestionnaire(file_runs))
     journal(f"relais prêt sur le port {PORT}")
     try:

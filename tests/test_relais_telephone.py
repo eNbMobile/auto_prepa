@@ -98,3 +98,52 @@ def test_secours_passe_par_le_worker_puis_direct(monkeypatch):
 
     appels.clear(); etat = {"worker": "ko", "github": "ko"}
     assert not rt.relancer_sur_github("x") and appels == ["worker", "github", "termine"]
+
+
+def test_aut_prep_confie_l_anticipation_au_telephone(monkeypatch, tmp_path):
+    import auto_prepa as ap
+    monkeypatch.setenv("ANTICIPATION_LOCALE", str(tmp_path))
+    monkeypatch.setattr(ap.urllib.request, "urlopen",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("pas de GitHub")))
+    ap.declencher_assemblage_anticipation("123", "21_12", "12_2026", regenerer=True)
+    ap.declencher_retrait_anticipation("456", "21_12", "12_2026")
+    fichiers = sorted(p for p in tmp_path.iterdir())
+    assert [p.suffix for p in fichiers] == [".json", ".json"]
+    demandes = [json.loads(p.read_text()) for p in fichiers]
+    assert demandes[0] == {"event_type": "anticipation_assemble", "client_payload": {
+        "numero": "123", "dossier_jj_mm": "21_12", "dossier_mm_aaaa": "12_2026", "regenerer": True}}
+    assert demandes[1]["event_type"] == "anticipation_retirer"
+
+
+def _demande_anticipation(tmp_path, monkeypatch):
+    monkeypatch.setattr(rt, "DOSSIER_LOGS", str(tmp_path / "logs"))
+    chemin = tmp_path / "1_anticipation_assemble.json"
+    chemin.write_text(json.dumps({"event_type": "anticipation_assemble", "client_payload": {
+        "numero": "123", "dossier_jj_mm": "21_12", "dossier_mm_aaaa": "12_2026", "regenerer": True}}))
+    return chemin
+
+
+class _Resultat:
+    def __init__(self, code):
+        self.returncode = code
+
+
+def test_anticipation_executee_sur_le_telephone(monkeypatch, tmp_path):
+    chemin = _demande_anticipation(tmp_path, monkeypatch)
+    lances, dispatches = [], []
+    monkeypatch.setattr(rt.subprocess, "run", lambda cmd, **k: lances.append(cmd) or _Resultat(0))
+    monkeypatch.setattr(rt, "dispatch_github", dispatches.append)
+    rt.executer_anticipation(str(chemin))
+    assert lances[0][1].endswith("assembler_anticipation.py")
+    assert lances[0][2:] == ["--numero", "123", "--jour", "21_12", "--mois", "12_2026", "--regenerer"]
+    assert dispatches == [] and not chemin.exists()
+
+
+def test_anticipation_en_echec_repassee_a_github(monkeypatch, tmp_path):
+    chemin = _demande_anticipation(tmp_path, monkeypatch)
+    dispatches = []
+    monkeypatch.setattr(rt.subprocess, "run", lambda cmd, **k: _Resultat(1))
+    monkeypatch.setattr(rt, "dispatch_github", dispatches.append)
+    rt.executer_anticipation(str(chemin))
+    assert dispatches[0]["event_type"] == "anticipation_assemble"
+    assert not chemin.exists()

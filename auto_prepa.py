@@ -997,6 +997,45 @@ def deposer_fichier_jour_anticipation(drive_svc, local_path, dossier_mm_aaaa, do
         print(f"    Depot Drive {path}/ echoue : {e}")
         return False
 
+def _declencher_anticipation(event_type, libelle, payload):
+    """Fait executer anticipation_assemble / anticipation_retirer hors du run.
+
+    Sur le telephone (ANTICIPATION_LOCALE = dossier de file d'attente, pose par
+    relais_telephone.py) : la demande est deposee dans ce dossier et le relais
+    l'execute aussitot, une a la fois (comme le groupe de concurrence GitHub),
+    en repassant par GitHub s'il echoue. Ailleurs : repository_dispatch GitHub."""
+    numero = payload.get("numero")
+    file_locale = os.environ.get("ANTICIPATION_LOCALE", "").strip()
+    if file_locale:
+        try:
+            os.makedirs(file_locale, exist_ok=True)
+            nom = f"{time.time_ns()}_{event_type}"
+            tmp = os.path.join(file_locale, f".{nom}.tmp")
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"event_type": event_type, "client_payload": payload}, f)
+            os.replace(tmp, os.path.join(file_locale, f"{nom}.json"))
+            print(f"    {libelle} anticipation confie au telephone (cde {numero})")
+            return
+        except Exception as e:
+            print(f"    {libelle} anticipation non confiable au telephone ({e}) : passage par GitHub")
+    token = os.environ.get("GITHUB_TOKEN", "").strip() or os.environ.get("GH_PAT", "").strip()
+    repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+    if not token or not repo:
+        print(f"    {libelle} anticipation non declenche (GITHUB_TOKEN/GH_PAT/GITHUB_REPOSITORY manquant).")
+        return
+    url = f"https://api.github.com/repos/{repo}/dispatches"
+    body = json.dumps({"event_type": event_type, "client_payload": payload}).encode()
+    req = urllib.request.Request(url, data=body, method="POST", headers={
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "Content-Type": "application/json",
+    })
+    try:
+        urllib.request.urlopen(req, timeout=15)
+        print(f"    {libelle} anticipation declenche (cde {numero})")
+    except Exception as e:
+        print(f"    Declenchement {libelle.lower()} anticipation {numero} echoue : {e}")
+
 def declencher_assemblage_anticipation(numero, dossier_jj_mm, dossier_mm_aaaa, regenerer=False):
     """Declenche en fire-and-forget (repository_dispatch) le workflow GitHub
     anticipation_assemble.yml, qui integre bon_anticipation_{numero}.txt dans
@@ -1010,31 +1049,12 @@ def declencher_assemblage_anticipation(numero, dossier_jj_mm, dossier_mm_aaaa, r
     fichier du jour est remplace (ou retire si elle n'anticipe plus rien)."""
     if not dossier_jj_mm or not dossier_mm_aaaa:
         return
-    token = os.environ.get("GITHUB_TOKEN", "").strip() or os.environ.get("GH_PAT", "").strip()
-    repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
-    if not token or not repo:
-        print("    Assemblage anticipation non declenche (GITHUB_TOKEN/GH_PAT/GITHUB_REPOSITORY manquant).")
-        return
-    url = f"https://api.github.com/repos/{repo}/dispatches"
-    body = json.dumps({
-        "event_type": "anticipation_assemble",
-        "client_payload": {
-            "numero": numero,
-            "dossier_jj_mm": dossier_jj_mm,
-            "dossier_mm_aaaa": dossier_mm_aaaa,
-            "regenerer": regenerer,
-        },
-    }).encode()
-    req = urllib.request.Request(url, data=body, method="POST", headers={
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.github+json",
-        "Content-Type": "application/json",
+    _declencher_anticipation("anticipation_assemble", "Assemblage", {
+        "numero": numero,
+        "dossier_jj_mm": dossier_jj_mm,
+        "dossier_mm_aaaa": dossier_mm_aaaa,
+        "regenerer": regenerer,
     })
-    try:
-        urllib.request.urlopen(req, timeout=15)
-        print(f"    Assemblage anticipation declenche (cde {numero})")
-    except Exception as e:
-        print(f"    Declenchement assemblage anticipation {numero} echoue : {e}")
 
 def supprimer_anticipation_commande_drive(drive_svc, numero, dossier_jj_mm, dossier_mm_aaaa):
     """Met a la corbeille bon_anticipation_NUMERO.txt de
@@ -1104,30 +1124,11 @@ def declencher_retrait_anticipation(numero, dossier_jj_mm, dossier_mm_aaaa):
     declencher_assemblage_anticipation, cf. son docstring."""
     if not dossier_jj_mm or not dossier_mm_aaaa:
         return
-    token = os.environ.get("GITHUB_TOKEN", "").strip() or os.environ.get("GH_PAT", "").strip()
-    repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
-    if not token or not repo:
-        print("    Retrait anticipation non declenche (GITHUB_TOKEN/GH_PAT/GITHUB_REPOSITORY manquant).")
-        return
-    url = f"https://api.github.com/repos/{repo}/dispatches"
-    body = json.dumps({
-        "event_type": "anticipation_retirer",
-        "client_payload": {
-            "numero": numero,
-            "dossier_jj_mm": dossier_jj_mm,
-            "dossier_mm_aaaa": dossier_mm_aaaa,
-        },
-    }).encode()
-    req = urllib.request.Request(url, data=body, method="POST", headers={
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.github+json",
-        "Content-Type": "application/json",
+    _declencher_anticipation("anticipation_retirer", "Retrait", {
+        "numero": numero,
+        "dossier_jj_mm": dossier_jj_mm,
+        "dossier_mm_aaaa": dossier_mm_aaaa,
     })
-    try:
-        urllib.request.urlopen(req, timeout=15)
-        print(f"    Retrait anticipation declenche (cde {numero})")
-    except Exception as e:
-        print(f"    Declenchement retrait anticipation {numero} echoue : {e}")
 
 def _supprimer_anticipation_archive_drive(drive_svc, numero):
     """Met a la corbeille la copie de bon_anticipation_NUMERO.txt archivee sous
