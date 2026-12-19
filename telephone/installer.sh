@@ -22,7 +22,8 @@ else
 fi
 
 echo "3/5 Dépendances Python"
-pip install -r ~/auto_prepa/requirements.txt
+# tzdata : Android ne fournit pas la base des fuseaux horaires (Europe/Paris).
+pip install -r ~/auto_prepa/requirements.txt tzdata
 
 echo "4/5 Fichier de configuration"
 if [ ! -f ~/.auto_prepa.env ]; then
