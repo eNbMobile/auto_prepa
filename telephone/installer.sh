@@ -10,7 +10,9 @@ echo "1/5 Paquets Termux"
 # </dev/null : aucune question de pkg ne doit lire la suite du script.
 # python-pillow et python-cryptography : paquets Termux précompilés (pip
 # devrait sinon les compiler, cryptography exigeant Rust, indisponible ici).
-pkg update -y </dev/null
+# upgrade et pas seulement update : un paquet récent (poppler) installé sur
+# des bibliothèques anciennes (libc++) ne démarre pas (« CANNOT LINK EXECUTABLE »).
+pkg upgrade -y </dev/null
 pkg install -y python git poppler cloudflared termux-api python-pillow python-cryptography \
   clang make libjpeg-turbo freetype </dev/null
 

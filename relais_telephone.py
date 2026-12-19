@@ -258,6 +258,14 @@ def verifier_config():
         sys.exit(1)
     if not shutil.which("pdftotext"):
         journal("pdftotext absent : pkg install poppler")
+        time.sleep(60)  # sans battement, le worker passe sur GitHub
+        sys.exit(1)
+    # Installé ne suffit pas : une bibliothèque obsolète l'empêche de démarrer.
+    essai = subprocess.run(["pdftotext", "-v"], capture_output=True, text=True)
+    if "pdftotext version" not in (essai.stdout + essai.stderr):
+        journal("pdftotext ne démarre pas (" + (essai.stderr.strip()[:200] or f"code {essai.returncode}")
+                + ") : lancer « pkg upgrade -y »")
+        time.sleep(60)  # sans battement, le worker passe sur GitHub
         sys.exit(1)
 
 

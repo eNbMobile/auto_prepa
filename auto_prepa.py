@@ -2740,6 +2740,8 @@ def _traiter_commande_pdf(drive_svc, gmail_svc, sheets_svc, pdf, dossier_jj_mm, 
                         capture_output=True, text=True)
     if not pt.stdout.strip():
         print(f"  ECHEC pdftotext - PDF vide ou non lisible : {pdf}")
+        if pt.returncode or pt.stderr.strip():
+            print(f"    pdftotext code {pt.returncode} : {pt.stderr.strip()[:300]}")
         os.remove(pdf_path)
         _envoyer_email_bon_absent(
             gmail_svc, order_num,
