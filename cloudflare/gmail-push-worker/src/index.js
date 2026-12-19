@@ -40,18 +40,18 @@
  * (le run utile + un run de vérification rapide qui ne trouve plus rien à
  * faire) si des échos arrivent pendant que le premier tourne encore.
  *
- * Exécutant principal : le Redmi (facultatif, inactif tant que le secret
+ * Exécutant principal : le téléphone, Note 10+ (facultatif, inactif tant que le secret
  * RELAIS_URL n'est pas défini). Quand un run doit être lancé, le worker
- * l'envoie d'abord au Redmi (POST RELAIS_URL/lancer, en-tête
+ * l'envoie d'abord au téléphone (POST RELAIS_URL/lancer, en-tête
  * Authorization: Bearer RELAIS_TOKEN, mêmes paramètres que le
  * workflow_dispatch), qui l'accepte aussitôt (réponse 2xx) puis traite en
  * tâche de fond et signale sa fin par /termine, comme le workflow. GitHub
  * Actions reste le secours automatique :
- *  - si le Redmi n'a pas envoyé de battement (POST /battement?token=…,
+ *  - si le téléphone n'a pas envoyé de battement (POST /battement?token=…,
  *    chaque minute) depuis DELAI_BATTEMENT_MS, on ne l'essaie même pas ;
  *  - s'il ne répond pas 2xx sous DELAI_REPONSE_RELAIS_MS, on bascule ;
  *  - le garde-fou anti-blocage (alarme) relance toujours sur GitHub : si un
- *    cycle confié au Redmi ne s'est jamais terminé, on ne le lui redonne pas.
+ *    cycle confié au téléphone ne s'est jamais terminé, on ne le lui redonne pas.
  *
  * Déclencheurs planifiés (wrangler.toml) : renouvellement quotidien de la
  * surveillance Gmail (gmail_watch.yml). Le filet de sécurité toutes les
@@ -66,10 +66,10 @@ const REF = 'main';
 // job GitHub a un timeout de 15 min ; on laisse une marge confortable.
 const DELAI_BLOCAGE_MS = 20 * 60 * 1000;
 
-// Redmi considéré hors service sans battement depuis ce délai (il en envoie
+// Téléphone considéré hors service sans battement depuis ce délai (il en envoie
 // un par minute) : on passe directement par GitHub.
 const DELAI_BATTEMENT_MS = 3 * 60 * 1000;
-// Le Redmi doit seulement accepter la demande (le traitement se fait ensuite
+// Le téléphone doit seulement accepter la demande (le traitement se fait ensuite
 // en tâche de fond) : au-delà de ce délai, on bascule sur GitHub.
 const DELAI_REPONSE_RELAIS_MS = 5000;
 
@@ -94,9 +94,9 @@ async function lancer(env, fichier, inputs) {
 }
 
 /**
- * Lance un run aut_prep : d'abord sur le Redmi s'il est configuré et
+ * Lance un run aut_prep : d'abord sur le téléphone s'il est configuré et
  * vivant, sinon (ou s'il ne répond pas) sur GitHub Actions.
- * Renvoie { ok, executant } où executant vaut 'redmi' ou 'github'.
+ * Renvoie { ok, executant } où executant vaut 'telephone' ou 'github'.
  */
 async function declencher(env, inputs, battement) {
   const vivant = battement && (Date.now() - battement) < DELAI_BATTEMENT_MS;
@@ -111,13 +111,13 @@ async function declencher(env, inputs, battement) {
         body: JSON.stringify(inputs),
         signal: AbortSignal.timeout(DELAI_REPONSE_RELAIS_MS),
       });
-      if (reponse.ok) return { ok: true, executant: 'redmi' };
-      console.log(`Redmi : HTTP ${reponse.status} → bascule sur GitHub`);
+      if (reponse.ok) return { ok: true, executant: 'telephone' };
+      console.log(`téléphone : HTTP ${reponse.status} → bascule sur GitHub`);
     } catch (err) {
-      console.log(`Redmi injoignable (${err && err.name}) → bascule sur GitHub`);
+      console.log(`téléphone injoignable (${err && err.name}) → bascule sur GitHub`);
     }
   } else if (env.RELAIS_URL) {
-    console.log('Redmi sans battement récent → GitHub');
+    console.log('téléphone sans battement récent → GitHub');
   }
   return { ok: await lancer(env, 'auto_prepa.yml', inputs), executant: 'github' };
 }
@@ -321,7 +321,7 @@ export default {
       return new Response(null, { status: 204 });
     }
 
-    // Battement du Redmi (une fois par minute) : prouve qu'il est en service.
+    // Battement du téléphone (une fois par minute) : prouve qu'il est en service.
     if (url.pathname === '/battement') {
       if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
       await debounce(env).fetch('https://debounce/battement', { method: 'POST' });

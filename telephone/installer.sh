@@ -1,0 +1,48 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# Installation du relais aut_prep sur le téléphone (Termux, depuis F-Droid).
+# À lancer une fois :
+#   curl -fsSL https://raw.githubusercontent.com/eNbMobile/auto_prepa/main/telephone/installer.sh | bash
+# Relançable sans risque (met à jour ce qui est déjà installé).
+set -e
+
+echo "1/5 Paquets Termux"
+pkg update -y
+pkg install -y python git poppler cloudflared termux-api python-pillow \
+  clang make libjpeg-turbo freetype
+
+echo "2/5 Code du dépôt"
+if [ -d ~/auto_prepa/.git ]; then
+  git -C ~/auto_prepa pull --ff-only
+else
+  git clone https://github.com/eNbMobile/auto_prepa.git ~/auto_prepa
+fi
+
+echo "3/5 Dépendances Python"
+pip install -r ~/auto_prepa/requirements.txt
+
+echo "4/5 Fichier de configuration"
+if [ ! -f ~/.auto_prepa.env ]; then
+  cat > ~/.auto_prepa.env <<'CONF'
+# Valeurs identiques aux secrets GitHub du même nom (TELEPHONE_TOKEN : nouveau
+# jeton aléatoire, à mettre aussi dans le secret GitHub TELEPHONE_TOKEN).
+# Entre apostrophes simples, sur une seule ligne.
+GOOGLE_TOKEN_JSON=''
+DRIVE_CONFIG_FOLDER_ID=''
+GH_PAT=''
+GMAIL_PUSH_TOKEN=''
+TELEPHONE_TOKEN=''
+CONF
+  chmod 600 ~/.auto_prepa.env
+  echo "   → à remplir : nano ~/.auto_prepa.env"
+else
+  echo "   → déjà présent, inchangé"
+fi
+
+echo "5/5 Démarrage automatique (application Termux:Boot, depuis F-Droid)"
+mkdir -p ~/.termux/boot
+cp ~/auto_prepa/telephone/lancer.sh ~/.termux/boot/auto_prepa.sh
+chmod +x ~/.termux/boot/auto_prepa.sh
+
+echo
+echo "Terminé. Reste : remplir ~/.auto_prepa.env, configurer le tunnel"
+echo "(voir telephone/README.md), puis : ~/.termux/boot/auto_prepa.sh"

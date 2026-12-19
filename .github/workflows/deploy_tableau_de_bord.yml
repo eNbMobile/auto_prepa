@@ -88,8 +88,8 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           GH_TOKEN:              ${{ secrets.WF_GH_TOKEN }}
           PUBSUB_TOKEN:          ${{ secrets.GMAIL_PUSH_TOKEN }}
-          RELAIS_URL:            ${{ secrets.REDMI_URL }}
-          RELAIS_TOKEN:          ${{ secrets.REDMI_TOKEN }}
+          RELAIS_URL:            ${{ secrets.TELEPHONE_URL }}
+          RELAIS_TOKEN:          ${{ secrets.TELEPHONE_TOKEN }}
         working-directory: cloudflare/gmail-push-worker
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
@@ -105,7 +105,7 @@ jobs:
           else
             echo "::warning::Secret GMAIL_PUSH_TOKEN absent : le worker refusera les notifications Pub/Sub tant qu'il n'est pas défini."
           fi
-          # Redmi (facultatif) : sans ces secrets, tout reste sur GitHub Actions.
+          # Téléphone (facultatif) : sans ces secrets, tout reste sur GitHub Actions.
           if [ -n "$RELAIS_URL" ] && [ -n "$RELAIS_TOKEN" ]; then
             printf '%s' "$RELAIS_URL" | npx --yes wrangler@3.114.0 secret put RELAIS_URL
             printf '%s' "$RELAIS_TOKEN" | npx --yes wrangler@3.114.0 secret put RELAIS_TOKEN
