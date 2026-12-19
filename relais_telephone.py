@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""Relais aut_prep sur le téléphone (Note 10+, Termux) : exécutant principal,
+GitHub Actions restant le secours.
+
+Le worker Cloudflare « gmailpush » envoie chaque run ici (POST /lancer, en-tête
+Authorization: Bearer TELEPHONE_TOKEN, corps = paramètres du
+workflow_dispatch) avant de passer par GitHub. Ce service :
+  - accepte la demande aussitôt (202) et la traite en tâche de fond, un run à
+    la fois (comme le groupe de concurrence du workflow) ;
+  - lance auto_prepa.py exactement comme le workflow (bootstrap.py,
+    BOOTSTRAP_LOCAL=1, WORK_DIR neuf à chaque run, cache de config gardé) ;
+  - signale la fin au worker (/termine + historyId Gmail), pour l'anti-doublon ;
+  - en cas d'échec ou de dépassement de 15 min, relance le run sur GitHub
+    Actions (qui signalera lui-même la fin au worker) ;
+  - envoie un battement au worker chaque minute : sans battement depuis
+    3 min, le worker passe directement par GitHub.
+
+Configuration (variables d'environnement, chargées depuis ~/.auto_prepa.env
+par telephone/lancer.sh) : GOOGLE_TOKEN_JSON, DRIVE_CONFIG_FOLDER_ID, GH_PAT,
+GMAIL_PUSH_TOKEN, TELEPHONE_TOKEN ; facultatives : GMAILPUSH_URL, RELAIS_PORT.
+
+Dépôt public : les logs de ce service restent sur le téléphone, et lui-même
+n'affiche jamais le contenu d'un run (seulement code de sortie et durée).
+"""
+import hmac
+import json
+import os
+import queue
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ICI = os.path.dirname(os.path.abspath(__file__))
+DEPOT = "eNbMobile/auto_prepa"
+URL_WORKER = os.environ.get("GMAILPUSH_URL", "https://gmailpush.coopu.workers.dev").rstrip("/")
+PORT = int(os.environ.get("RELAIS_PORT", "8787"))
+DOSSIER_ETAT = os.path.expanduser("~/.auto_prepa")
+DOSSIER_CACHE = os.path.join(DOSSIER_ETAT, "config_cache")
+DOSSIER_LOGS = os.path.join(DOSSIER_ETAT, "logs")
+DUREE_MAX_RUN_S = 15 * 60          # timeout-minutes du job GitHub
+INTERVALLE_BATTEMENT_S = 60
+LOGS_GARDES = 200                  # derniers logs de run conservés
+USER_AGENT = "enbmobile-auto-prepa-telephone"  # le défaut Python est bloqué par Cloudflare
+
+
+def journal(msg):
+    print(time.strftime("%d/%m %H:%M:%S"), msg, flush=True)
+
+
+def _post(url, corps, entetes=None, timeout=15):
+    req = urllib.request.Request(
+        url, data=json.dumps(corps).encode(),
+        headers={"Content-Type": "application/json", "User-Agent": USER_AGENT, **(entetes or {})},
+    )
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def url_worker(chemin):
+    jeton = os.environ.get("GMAIL_PUSH_TOKEN", "")
+    return f"{URL_WORKER}{chemin}?" + urllib.parse.urlencode({"token": jeton})
+
+
+# ── Battement ────────────────────────────────────────────────────────────────
+
+def boucle_battement(arret):
+    while not arret.is_set():
+        try:
+            _post(url_worker("/battement"), {}, timeout=10)
+        except Exception as e:
+            journal(f"battement non envoyé ({type(e).__name__})")
+        arret.wait(INTERVALLE_BATTEMENT_S)
+
+
+# ── Exécution d'un run ───────────────────────────────────────────────────────
+
+def history_id_gmail():
+    """historyId Gmail courant, comme la dernière étape du workflow."""
+    token = json.loads(os.environ["GOOGLE_TOKEN_JSON"])
+    donnees = urllib.parse.urlencode({
+        "client_id": token["client_id"],
+        "client_secret": token["client_secret"],
+        "refresh_token": token["refresh_token"],
+        "grant_type": "refresh_token",
+    }).encode()
+    acces = json.loads(urllib.request.urlopen(
+        urllib.request.Request("https://oauth2.googleapis.com/token", data=donnees), timeout=30,
+    ).read())["access_token"]
+    profil = json.loads(urllib.request.urlopen(
+        urllib.request.Request("https://gmail.googleapis.com/gmail/v1/users/me/profile",
+                               headers={"Authorization": f"Bearer {acces}"}), timeout=30,
+    ).read())
+    return int(profil["historyId"])
+
+
+def signaler_fin():
+    try:
+        hid = history_id_gmail()
+    except Exception as e:
+        journal(f"historyId non récupéré ({type(e).__name__})")
+        hid = None
+    try:
+        _post(url_worker("/termine"), {"historyId": hid})
+        journal(f"fin signalée au worker (historyId={hid})")
+    except Exception as e:
+        journal(f"fin non signalée ({type(e).__name__}) : garde-fou du worker (20 min)")
+
+
+def relancer_sur_github(raison):
+    """Secours : le même run sur GitHub Actions, qui signalera la fin au worker."""
+    try:
+        reponse = _post(
+            f"https://api.github.com/repos/{DEPOT}/actions/workflows/auto_prepa.yml/dispatches",
+            {"ref": "main", "inputs": {"force": "true", "source": "telephone-echec", "trace": raison}},
+            {"Authorization": f"Bearer {os.environ.get('GH_PAT', '')}",
+             "Accept": "application/vnd.github+json"},
+        )
+        journal(f"relancé sur GitHub ({raison}) : HTTP {reponse.status}")
+        return True
+    except Exception as e:
+        journal(f"relance GitHub impossible ({type(e).__name__}) : signalement de fin quand même")
+        signaler_fin()
+        return False
+
+
+def mettre_a_jour_code():
+    """Récupère la dernière version du dépôt (comme le checkout du workflow)."""
+    try:
+        subprocess.run(["git", "-C", ICI, "pull", "--ff-only", "-q"], timeout=30,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass  # pas de réseau GitHub : on tourne avec la version locale
+
+
+def fichier_log():
+    os.makedirs(DOSSIER_LOGS, exist_ok=True)
+    anciens = sorted(os.listdir(DOSSIER_LOGS))
+    for nom in anciens[:max(0, len(anciens) - LOGS_GARDES + 1)]:
+        os.remove(os.path.join(DOSSIER_LOGS, nom))
+    return os.path.join(DOSSIER_LOGS, time.strftime("%Y%m%d-%H%M%S") + ".log")
+
+
+def executer_run(demande):
+    mettre_a_jour_code()
+    os.makedirs(DOSSIER_CACHE, exist_ok=True)
+    work_dir = tempfile.mkdtemp(prefix="aut_prep_")
+    env = {
+        **os.environ,
+        "WORK_DIR": work_dir,
+        "CONFIG_CACHE_DIR": DOSSIER_CACHE,
+        "BOOTSTRAP_LOCAL": "1",
+        "MOTEUR_PREPA": os.environ.get("MOTEUR_PREPA", "python"),
+        "PYTHONUNBUFFERED": "1",
+        "GITHUB_REPOSITORY": DEPOT,
+    }
+    env.pop("GITHUB_OUTPUT", None)
+    debut = time.time()
+    chemin_log = fichier_log()
+    try:
+        with open(chemin_log, "w") as log:
+            log.write(f"source={demande.get('source', '?')} trace={demande.get('trace', '')}\n")
+            log.flush()
+            code = subprocess.run(
+                [sys.executable, os.path.join(ICI, "bootstrap.py"), "auto_prepa.py"],
+                cwd=ICI, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=DUREE_MAX_RUN_S,
+            ).returncode
+    except subprocess.TimeoutExpired:
+        code = "timeout"
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+    duree = round(time.time() - debut)
+    journal(f"run {demande.get('source', '?')} terminé : code {code} en {duree} s")
+    if code == 0:
+        signaler_fin()
+    else:
+        relancer_sur_github(f"échec sur le téléphone (code {code})")
+
+
+def boucle_runs(file_runs, arret):
+    while not arret.is_set():
+        try:
+            demande = file_runs.get(timeout=1)
+        except queue.Empty:
+            continue
+        try:
+            executer_run(demande)
+        except Exception as e:
+            journal(f"erreur inattendue ({type(e).__name__})")
+            relancer_sur_github("erreur inattendue du relais")
+
+
+# ── Serveur HTTP ─────────────────────────────────────────────────────────────
+
+def jeton_valide(entete, attendu):
+    if not attendu or not entete or not entete.startswith("Bearer "):
+        return False
+    return hmac.compare_digest(entete[len("Bearer "):].encode(), attendu.encode())
+
+
+def creer_gestionnaire(file_runs):
+    class Gestionnaire(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass  # pas d'URL ni d'IP dans les logs
+
+        def _repondre(self, statut):
+            self.send_response(statut)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def do_GET(self):
+            self._repondre(200 if self.path == "/sante" else 404)
+
+        def do_POST(self):
+            if self.path != "/lancer":
+                return self._repondre(404)
+            if not jeton_valide(self.headers.get("Authorization"), os.environ.get("TELEPHONE_TOKEN", "")):
+                return self._repondre(403)
+            longueur = int(self.headers.get("Content-Length") or 0)
+            try:
+                demande = json.loads(self.rfile.read(longueur) or b"{}")
+            except ValueError:
+                return self._repondre(400)
+            # Un run déjà en file couvrira aussi celui-ci (il relit toute la
+            # boîte Gmail) : inutile d'en empiler plusieurs.
+            if file_runs.empty():
+                file_runs.put(demande if isinstance(demande, dict) else {})
+            self._repondre(202)
+
+    return Gestionnaire
+
+
+def verifier_config():
+    manquantes = [v for v in ("GOOGLE_TOKEN_JSON", "DRIVE_CONFIG_FOLDER_ID", "GH_PAT",
+                              "GMAIL_PUSH_TOKEN", "TELEPHONE_TOKEN") if not os.environ.get(v)]
+    if manquantes:
+        journal("variables manquantes dans ~/.auto_prepa.env : " + ", ".join(manquantes))
+        sys.exit(1)
+    if not shutil.which("pdftotext"):
+        journal("pdftotext absent : pkg install poppler")
+        sys.exit(1)
+
+
+def main():
+    verifier_config()
+    arret = threading.Event()
+    file_runs = queue.Queue()
+    threading.Thread(target=boucle_battement, args=(arret,), daemon=True).start()
+    threading.Thread(target=boucle_runs, args=(file_runs, arret), daemon=True).start()
+    serveur = ThreadingHTTPServer(("127.0.0.1", PORT), creer_gestionnaire(file_runs))
+    journal(f"relais prêt sur le port {PORT}")
+    try:
+        serveur.serve_forever()
+    finally:
+        arret.set()
+
+
+if __name__ == "__main__":
+    main()

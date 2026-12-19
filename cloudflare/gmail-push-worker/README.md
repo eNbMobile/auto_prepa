@@ -55,16 +55,16 @@ Email reçu dans Gmail
   lance chaque nuit (03h17 UTC) le workflow `gmail_watch.yml`, qui les réactive
   (un schedule GitHub sert de secours).
 
-## Redmi en exécutant principal (facultatif)
+## Téléphone (Note 10+) en exécutant principal (facultatif)
 
-Si les secrets `REDMI_URL` et `REDMI_TOKEN` sont définis dans le dépôt (puis
+Si les secrets `TELEPHONE_URL` et `TELEPHONE_TOKEN` sont définis dans le dépôt (puis
 le workflow « Deployer tableau de bord Cloudflare » relancé), le worker confie
-chaque run au Redmi avant GitHub :
+chaque run au téléphone avant GitHub :
 
-- le Redmi envoie `POST /battement?token=…` chaque minute ;
-- un run est envoyé en `POST <REDMI_URL>/lancer` (en-tête
-  `Authorization: Bearer <REDMI_TOKEN>`, corps = paramètres du
-  workflow_dispatch) ; le Redmi répond 2xx aussitôt, traite en tâche de fond
+- le téléphone envoie `POST /battement?token=…` chaque minute ;
+- un run est envoyé en `POST <TELEPHONE_URL>/lancer` (en-tête
+  `Authorization: Bearer <TELEPHONE_TOKEN>`, corps = paramètres du
+  workflow_dispatch) ; le téléphone répond 2xx aussitôt, traite en tâche de fond
   et signale sa fin par `/termine`, comme le workflow ;
 - **GitHub reste le secours** : pas de battement depuis 3 min, pas de réponse
   2xx sous 5 s, ou cycle resté bloqué 20 min (alarme) → `workflow_dispatch`
