@@ -1,0 +1,56 @@
+name: Mettre à jour fichiers de config
+
+# Lancement manuel : met à jour gencod_nomenclatures.csv et
+# gencod_adresses.csv (Drive) à partir d'un export complet de la base de
+# stock (~400k lignes, colonnes Gencod / Code Nomenclature / Adresse).
+# N'ajoute que les gencods absents des fichiers existants ; ne modifie ni ne
+# supprime jamais une ligne déjà présente.
+on:
+  workflow_dispatch:
+    inputs:
+      fichier:
+        description: "Nom exact ou ID Drive de l'export (ex. export_tout_ulis_19_12_2026.xlsx) ; vide = le plus récent 'export_tout_ulis*' trouvé sur Drive"
+        required: false
+        type: string
+
+concurrency:
+  group: gencod_config
+  cancel-in-progress: false
+
+jobs:
+  mettre_a_jour:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Installer Python et dépendances
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Installer les dépendances pip
+        run: pip install -r requirements.txt
+
+      - name: Mettre à jour gencod_nomenclatures.csv et gencod_adresses.csv
+        env:
+          GOOGLE_TOKEN_JSON:      ${{ secrets.GOOGLE_TOKEN_JSON }}
+          DRIVE_CONFIG_FOLDER_ID: ${{ secrets.DRIVE_CONFIG_FOLDER_ID }}
+          FICHIER:                ${{ inputs.fichier }}
+        run: python3 bootstrap.py mettre_a_jour_config_csv.py "$FICHIER"
+
+      - name: Mettre à jour GOOGLE_TOKEN_JSON si rafraîchi
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          TOKEN_FILE="$HOME/.auto_prepa_token.json"
+          if [ -f "$TOKEN_FILE" ]; then
+            gh secret set GOOGLE_TOKEN_JSON \
+              --body "$(cat "$TOKEN_FILE")" \
+              --repo "${{ github.repository }}"
+            echo "Secret GOOGLE_TOKEN_JSON mis à jour."
+          fi
