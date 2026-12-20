@@ -210,6 +210,7 @@ def executer_run(demande):
                 "PYTHONUNBUFFERED": "1",
                 "GITHUB_REPOSITORY": DEPOT,
                 "ANTICIPATION_LOCALE": DOSSIER_ANTICIPATION,
+                "PREPA_CHRONO": "1",
             }
             env.pop("GITHUB_OUTPUT", None)
             code = lancer_horodate(

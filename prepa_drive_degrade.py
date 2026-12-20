@@ -36,6 +36,7 @@ import os
 import struct
 import subprocess
 import sys
+import time
 
 NL = 10      # '\n'
 SP = 32      # ' '
@@ -1426,7 +1427,9 @@ class Moteur:
     def executer(self, tables=None):
         """`tables` : resultat de charger_tables(), pour enchainer plusieurs
         bons sans relire les CSV (comparaison C / Python)."""
+        t0 = time.perf_counter()
         tables = tables or charger_tables(self.dossier)
+        t_tables = time.perf_counter() - t0
         self.adresses, self.nomenclatures, self.chemin_mono = tables
         for nom in ("bon_prepa.txt", "bon_anticipation.txt"):
             if os.path.exists(self.chemin(nom)):
@@ -1446,6 +1449,10 @@ class Moteur:
             with open(self.chemin("bon_anticipation.txt"), "wb") as fh:
                 fh.write(self.bon_anticipation.replace(BOURRAGE_AMP, b""))
         self.printf("\n\nProgramme terminé.\n")
+        if os.environ.get("PREPA_CHRONO"):
+            # Repris par aut_prep dans son journal (mesure, sans donnee client).
+            sys.stderr.write(f"chrono lecture des CSV {t_tables:.2f} s, "
+                             f"traitement {time.perf_counter() - t0 - t_tables:.2f} s\n")
 
 
 def charger_tables(dossier):
