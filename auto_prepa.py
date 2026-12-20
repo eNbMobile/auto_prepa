@@ -3417,6 +3417,8 @@ def _main(creds=None):
     with ThreadPoolExecutor(max_workers=1) as pool:
         lectures = pool.submit(_lectures_paralleles, drive_svc, gmail_svc, prechauffe)
         nouveaux = telecharger_bons_email(gmail_svc, CACHE_DIR, a_marquer)
+        if os.environ.get("PREPA_CHRONO"):
+            print("  chrono mail(s) de commande recupere(s)")
         lu = lectures.result()
     if prechauffe:
         _verifier_config_prechauffee(drive_svc, lu["empreintes"])
@@ -3497,9 +3499,23 @@ def _lectures_paralleles(drive_svc, gmail_svc, prechauffe):
 
     taches = {"modifications": modifications, "manuels": manuels,
               "annulees": annulees, "empreintes": empreintes}
+    debut, durees = time.time(), {}
+
+    def chronometrer(nom, f):
+        def g():
+            try:
+                return f()
+            finally:
+                durees[nom] = time.time() - debut
+        return g
+
     with ThreadPoolExecutor(max_workers=len(taches)) as pool:
-        futurs = {nom: pool.submit(f) for nom, f in taches.items()}
-        return {nom: f.result() for nom, f in futurs.items()}
+        futurs = {nom: pool.submit(chronometrer(nom, f)) for nom, f in taches.items()}
+        lu = {nom: f.result() for nom, f in futurs.items()}
+    if os.environ.get("PREPA_CHRONO"):
+        print("  chrono lectures " + ", ".join(
+            f"{nom} {d:.1f} s" for nom, d in sorted(durees.items(), key=lambda x: x[1])))
+    return lu
 
 
 def _marquer_confirmations(gmail_svc, ids):
