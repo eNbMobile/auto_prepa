@@ -514,19 +514,27 @@ def download_pdf(drive_svc, file_id, dest_path):
         f.write(buf.getvalue())
 
 
-# Taille maximale du bon compresse (base64) glisse dans le push : la limite
+# Taille maximale du bon compresse (base64) glisse dans un push : la limite
 # FCM est de 4 Ko pour l'ensemble des donnees du message (meme valeur dans
-# cloudflare/notif-worker).
+# cloudflare/notif-worker). Au-dela, le worker decoupe le bon en plusieurs
+# messages : PUSH_BON_PARTIES (1 par defaut, 4 au plus) en fixe le nombre
+# maximal, a relever une fois l'appli capable de rassembler les morceaux.
 PUSH_BON_MAX = 3600
+PUSH_BON_PARTIES_MAX = 4
 
 
 def bon_pour_push(chemin):
     """bon_prepa compresse (zlib, niveau 9) puis encode en base64, ou None
-    s'il ne tient pas dans un message FCM."""
+    s'il ne tient pas dans les messages FCM autorises (PUSH_BON_PARTIES)."""
     import zlib
+    try:
+        parties = int(os.environ.get("PUSH_BON_PARTIES") or 1)
+    except ValueError:
+        parties = 1
+    parties = max(1, min(parties, PUSH_BON_PARTIES_MAX))
     with open(chemin, "rb") as fh:
         b64 = base64.b64encode(zlib.compress(fh.read(), 9)).decode("ascii")
-    return b64 if len(b64) <= PUSH_BON_MAX else None
+    return b64 if len(b64) <= PUSH_BON_MAX * parties else None
 
 
 def notifier_appli_prepa(numero, bon=None):
@@ -554,9 +562,12 @@ def notifier_appli_prepa(numero, bon=None):
                  "User-Agent": "enbmobile-auto-prepa"})
     try:
         with urllib.request.urlopen(req, timeout=5) as rep:
-            avec_bon = bool(bon) and rep.read(16).startswith(b"OK bon")
-            print(f"    Appli de prepa notifiee (HTTP {rep.status}"
-                  f"{', bon joint' if avec_bon else ''})")
+            reponse = rep.read(16)
+            avec_bon = bool(bon) and reponse.startswith(b"OK bon")
+            n = reponse[6:].strip().decode("ascii", "replace") if avec_bon else ""
+            joint = (f", bon joint en {n} messages" if n.isdigit() and n != "1"
+                     else ", bon joint" if avec_bon else "")
+            print(f"    Appli de prepa notifiee (HTTP {rep.status}{joint})")
             return avec_bon
     except urllib.error.HTTPError as e:
         print(f"    Notification appli de prepa refusee (HTTP {e.code})")

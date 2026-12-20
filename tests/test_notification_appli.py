@@ -87,3 +87,28 @@ def test_bon_joint_au_push(monkeypatch):
     assert json.loads(appels[0].data) == {"numero": "123", "bon": "eJzLSM3JyQcABiwCFQ=="}
     # sans bon : comportement d'avant, rien a lire dans la reponse
     assert ap.notifier_appli_prepa("123") is False
+
+
+def test_bon_en_plusieurs_messages_selon_push_bon_parties(tmp_path, monkeypatch):
+    import os
+    chemin = tmp_path / "bon_prepa_1.txt"
+    chemin.write_bytes(os.urandom(6000))  # ~8 000 caracteres en base64
+    monkeypatch.delenv("PUSH_BON_PARTIES", raising=False)
+    assert ap.bon_pour_push(str(chemin)) is None
+    monkeypatch.setenv("PUSH_BON_PARTIES", "3")
+    assert len(ap.bon_pour_push(str(chemin))) > ap.PUSH_BON_MAX
+    monkeypatch.setenv("PUSH_BON_PARTIES", "99")  # plafonne a 4
+    chemin.write_bytes(os.urandom(12000))  # ~16 000 caracteres : trop gros
+    assert ap.bon_pour_push(str(chemin)) is None
+
+
+def test_reponse_bon_joint_en_plusieurs_messages(monkeypatch, capsys):
+    monkeypatch.setenv("PUSH_RELAY_URL", "notif.exemple.workers.dev")
+    monkeypatch.setenv("PUSH_RELAY_SECRET", "s3cret")
+
+    class RepBon3(_Rep):
+        def read(self, n=-1):
+            return b"OK bon 3"
+    monkeypatch.setattr(ap.urllib.request, "urlopen", lambda req, timeout=None: RepBon3())
+    assert ap.notifier_appli_prepa("123", "x" * 9000) is True
+    assert "bon joint en 3 messages" in capsys.readouterr().out

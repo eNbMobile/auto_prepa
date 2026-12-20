@@ -14,17 +14,35 @@ Les deux routes exigent `Authorization: Bearer RELAY_SECRET`.
 ## Bon joint au message
 
 `bon` : `bon_prepa_NUMERO.txt` compressé avec zlib (niveau 9) puis encodé en
-base64 standard. Il n'est joint que s'il fait au plus 3 600 caractères (la
-limite FCM est de 4 Ko pour toutes les données du message) ; la réponse vaut
-alors `OK bon`, sinon `OK`.
+base64 standard. La limite FCM est de 4 Ko pour toutes les données d'un
+message :
 
-Côté aut_prep, la variable `PUSH_BON=1` (dans `~/.auto_prepa.env` sur le
-téléphone) envoie le push avec le bon **avant** le dépôt sur Drive. À
-n'activer qu'une fois l'appli capable de lire le champ `bon` : sans lui, elle
-chercherait sur Drive un bon pas encore déposé. Un bon trop gros pour le
-message part comme avant (push après le dépôt Drive).
+- jusqu'à 3 600 caractères, le bon part dans un seul message
+  `{type, numero, bon}` ; réponse `OK bon` ;
+- au-delà (jusqu'à 4 × 3 600), le worker le découpe en morceaux de 3 600
+  caractères envoyés en même temps, chacun
+  `{type, numero, bon: <morceau>, partie: "1".."N", parties: "N", envoi}`
+  (`envoi` est le même pour tous les morceaux d'un envoi) ; réponse
+  `OK bon N` ;
+- trop gros, ou refusé par FCM : message `{type, numero}` sans bon ; réponse
+  `OK`. L'appli télécharge alors le bon sur Drive.
 
-Côté appli : si `bon` est présent, `Base64.decode` puis `Inflater` (zlib)
-donnent exactement le contenu de `bon_prepa_NUMERO.txt` ; l'enregistrer sous ce
-nom là où l'appli range les bons téléchargés, puis l'afficher. Sinon,
-téléchargement depuis Drive comme avant.
+Côté aut_prep (`~/.auto_prepa.env` sur le téléphone) :
+
+- `PUSH_BON=1` : le push avec le bon part **avant** le dépôt sur Drive ;
+- `PUSH_BON_PARTIES=N` (1 par défaut, 4 au plus) : nombre maximal de
+  messages par bon. À relever seulement une fois l'appli capable de
+  rassembler les morceaux.
+
+Un bon qui ne tient pas part comme avant (push après le dépôt Drive).
+
+Côté appli :
+
+- un message avec `bon` sans `parties` : `Base64.decode` puis `Inflater`
+  (zlib) donnent exactement `bon_prepa_NUMERO.txt` ;
+- avec `parties` : garder les morceaux par `numero` + `envoi`, et une fois les
+  `parties` reçus (dans n'importe quel ordre), les concaténer par `partie`
+  croissante, puis décoder comme ci-dessus. S'il manque un morceau au bout
+  de 2 s, télécharger le bon sur Drive ;
+- dans tous les cas, l'enregistrer là où l'appli range les bons téléchargés,
+  puis l'afficher. Sans `bon` : téléchargement depuis Drive comme avant.
