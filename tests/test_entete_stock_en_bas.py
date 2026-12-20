@@ -44,8 +44,10 @@ class TestEnteteEnBas(unittest.TestCase):
     def test_ecrire_stock(self):
         sortie = os.path.join(self.tmp.name, "stock.xlsx")
         sm.ecrire_stock(self.src, sortie, {"3000000000001": 2})
-        stock, _, _ = cs.lire_stock(sortie)
-        self.assertEqual(stock, {"3000000000001": 3.0, "3000000000002": 7.0})
+        wb = openpyxl.load_workbook(sortie)
+        lignes = [r[0].value for r in wb.active.iter_rows()]
+        self.assertEqual(lignes[0], "Gencod;Stock UC")
+        self.assertEqual(set(lignes[1:]), {"3000000000001;3", "3000000000002;7"})
 
 
 if __name__ == "__main__":

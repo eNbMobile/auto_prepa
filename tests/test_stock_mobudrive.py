@@ -102,11 +102,13 @@ class TestStockMobUDrive(unittest.TestCase):
             ["3000000000007", "G", 7, "DRIVE DPH"],
         ])
         sortie = sm.ecrire_stock(src, os.path.join(self.tmp, "out.xlsx"))
-        stock, _, _ = sm.cs.lire_stock(sortie, classeur_requis=False)
-        self.assertEqual(stock, {"3000000000001": 1.0, "3000000000002": 2.0,
-                                 "3000000000003": 3.0, "3000000000004": 4.0,
-                                 "3000000000005": 5.0, "3000000000006": 6.0,
-                                 "3000000000007": 7.0})
+        wb = openpyxl.load_workbook(sortie)
+        lignes = [r[0].value for r in wb.active.iter_rows()]
+        self.assertEqual(lignes[0], "Gencod;Stock UC")
+        self.assertEqual(set(lignes[1:]), {
+            "3000000000001;1", "3000000000002;2", "3000000000003;3",
+            "3000000000004;4", "3000000000005;5", "3000000000006;6",
+            "3000000000007;7"})
 
     def test_stock_soir(self):
         matin = os.path.join(self.tmp, "matin.xlsx")
@@ -120,10 +122,11 @@ class TestStockMobUDrive(unittest.TestCase):
         sortie = sm.ecrire_stock_soir(matin, {"3000000000001": 4, "3000000000002": 1,
                                               "3000000000009": 3},
                                       os.path.join(self.tmp, "soir.xlsx"))
-        stock, libelles, classeurs = sm.cs.lire_stock(sortie)
-        self.assertEqual(stock, {"3000000000001": 6.0, "3000000000002": 4.5,
-                                 "3000000000003": 2.0})
-        self.assertEqual(libelles["3000000000002"], "B")
+        wb = openpyxl.load_workbook(sortie)
+        lignes = [r[0].value for r in wb.active.iter_rows()]
+        self.assertEqual(lignes[0], "Gencod;Stock UC")
+        self.assertEqual(set(lignes[1:]), {
+            "3000000000001;6", "3000000000002;4.5", "3000000000003;2"})
 
 
 if __name__ == "__main__":
