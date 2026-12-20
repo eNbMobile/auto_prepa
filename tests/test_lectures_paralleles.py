@@ -54,3 +54,17 @@ def test_config_manquante_emails_non_libellises(monkeypatch):
         _lancer(monkeypatch, [], manquants=["gencod_adresses.csv"], ordre=ordre)
     # modifications traitees quand meme ; rien de libellise ni de commande traitee
     assert ordre == ["preparation", "modifs"]
+
+
+def test_relais_libere_entre_les_commandes_et_les_modifications(monkeypatch):
+    monkeypatch.setattr(ap, "_LIBERE", False)
+    monkeypatch.setattr(ap, "_MARQUAGE", None)
+    monkeypatch.setattr(ap, "_VERROU_SUIVI", None)
+    monkeypatch.delenv("PREPA_VERROU_SUIVI", raising=False)
+    ordre = []
+    monkeypatch.setattr(ap, "_prendre_verrou_suivi", lambda: ordre.append("verrou"))
+    _lancer(monkeypatch, [], ordre=ordre)
+    noms = [e if isinstance(e, str) else e[0] for e in ordre]
+    assert ap._LIBERE
+    assert noms.index("marque") < noms.index("verrou")
+    assert noms.index("commandes") < noms.index("verrou") < noms.index("modifs")

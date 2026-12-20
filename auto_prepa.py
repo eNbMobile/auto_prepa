@@ -2955,6 +2955,9 @@ def _traiter_commande_pdf(drive_svc, gmail_svc, sheets_svc, pdf, dossier_jj_mm, 
             "depot du bon sur Drive echoue",
             f"{nom_bon_prepa} a bien ete genere mais son upload dans le dossier "
             f"des bons a echoue.")
+    # Copie pour le PC : hors du chemin de l'appli, elle passe apres la
+    # liberation du relais.
+    _apres_depot_bon()
     if DRIVE_PC_BONS_FOLDER_ID:
         upload_bon(drive_svc, bon_prepa_path, DRIVE_PC_BONS_FOLDER_ID)
 
@@ -3275,14 +3278,17 @@ def _main(creds=None):
                                shopopop_token, shopopop_drive_id, shopopop_connecte)
         sys.exit(1)
 
+    global _MARQUAGE
     with ThreadPoolExecutor(max_workers=1) as pool:
         if a_marquer:
-            pool.submit(_marquer_confirmations, gmail_svc, a_marquer)
+            _MARQUAGE = pool.submit(_marquer_confirmations, gmail_svc, a_marquer)
         try:
             shopopop_token, shopopop_drive_id, shopopop_connecte = _traiter_nouvelles_commandes(
                 drive_svc, gmail_svc, sheets_svc, heure_cron,
                 shopopop_token, shopopop_drive_id, shopopop_connecte,
                 nouveaux=nouveaux)
+            _liberer_relais()
+            _prendre_verrou_suivi()
             shopopop_token, shopopop_drive_id, shopopop_connecte = traiter_modifications_clients(
                 drive_svc, gmail_svc, sheets_svc,
                 shopopop_token, shopopop_drive_id, shopopop_connecte)
@@ -3311,6 +3317,59 @@ def _marquer_confirmations(gmail_svc, ids):
 # Identifiants Google du run, pour ouvrir un second service Drive dans un
 # thread (un service googleapiclient ne doit pas servir a deux threads).
 _CREDS = None
+
+# ── Suivi en arriere-plan (relais du telephone) ─────────────────────────────
+# Une fois les bons du run deposes et les emails de confirmation libellises,
+# le run suivant peut demarrer : aut_prep l'annonce au relais (jalon
+# MARQUE_LIBERE), qui signale la fin au worker et accepte la commande
+# suivante pendant que ce run termine son suivi (avoirs, BDC, anticipation,
+# modifications clients...). Le suivi se fait sous un verrou de fichier
+# (PREPA_VERROU_SUIVI, pose par le relais) : deux suivis ne se chevauchent
+# jamais. Sans cette variable (GitHub Actions), rien ne change.
+MARQUE_LIBERE = "[jalon] suivi en arriere-plan"
+_MARQUAGE = None        # libellisation des confirmations (future)
+_LIBERE = False
+_BONS_RESTANTS = None   # bons du run pas encore deposes
+_VERROU_SUIVI = None
+
+
+def _liberer_relais():
+    """Annonce (une fois) que le run suivant peut demarrer : les emails de
+    confirmation de ce run doivent etre libellises d'abord, sinon le suivant
+    retraiterait les memes commandes."""
+    global _LIBERE
+    if _LIBERE:
+        return
+    _LIBERE = True
+    if _MARQUAGE is not None:
+        try:
+            _MARQUAGE.result()
+        except Exception:
+            pass  # l'erreur ressort a la sortie du pool
+    print(MARQUE_LIBERE, flush=True)
+
+
+def _prendre_verrou_suivi():
+    """Attend la fin du suivi d'un run precedent, puis garde le verrou
+    jusqu'a la fin du processus (relache par le systeme a la sortie)."""
+    global _VERROU_SUIVI
+    chemin = os.environ.get("PREPA_VERROU_SUIVI")
+    if not chemin or _VERROU_SUIVI is not None:
+        return
+    import fcntl
+    _VERROU_SUIVI = open(chemin, "a")
+    fcntl.flock(_VERROU_SUIVI, fcntl.LOCK_EX)
+
+
+def _apres_depot_bon():
+    """Bon depose : apres le dernier du run, le relais est libere ; le suivi
+    de chaque commande passe sous le verrou."""
+    global _BONS_RESTANTS
+    if _BONS_RESTANTS is not None:
+        _BONS_RESTANTS -= 1
+        if _BONS_RESTANTS <= 0:
+            _liberer_relais()
+    _prendre_verrou_suivi()
 
 
 def _traiter_nouvelles_commandes(drive_svc, gmail_svc, sheets_svc, heure_cron,
@@ -3341,6 +3400,8 @@ def _traiter_nouvelles_commandes(drive_svc, gmail_svc, sheets_svc, heure_cron,
 
     os.makedirs(BDC_DIR, exist_ok=True)
 
+    global _BONS_RESTANTS
+    _BONS_RESTANTS = len(nouveaux)
     for pdf, (dossier_jj_mm, dossier_mm_aaaa) in sorted(nouveaux.items()):
         statut, shopopop_token, shopopop_drive_id, shopopop_connecte = traiter_commande_pdf(
             drive_svc, gmail_svc, sheets_svc, pdf, dossier_jj_mm, dossier_mm_aaaa,
