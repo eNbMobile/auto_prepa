@@ -1468,7 +1468,7 @@ def _lire_registre_annulations(drive_svc, creer=False):
                 registre[numero] = jour.strip()
         return registre, file_id
     except Exception as e:
-        print(f"    Lecture {_FICHIER_ANNULATIONS} echouee : {e}")
+        print(f"    Lecture {_FICHIER_ANNULATIONS} echouee ({type(e).__name__})")
         return {}, None
 
 
