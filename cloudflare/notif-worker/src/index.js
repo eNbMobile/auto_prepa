@@ -5,10 +5,11 @@
 //   POST /notify          {numero[, bon]}   aut_prep signale un nouveau bon
 //
 // `bon` (facultatif) : bon_prepa_NUMERO.txt compressé (zlib, niveau 9) puis
-// encodé en base64 par aut_prep. Transmis tel quel dans le message (champ
-// « bon ») s'il tient dans la limite FCM (4 Ko de données) : l'appli l'affiche
-// alors sans attendre Drive. Sinon le message part sans lui et l'appli
-// télécharge le bon sur Drive, comme avant.
+// encodé en base64 par aut_prep. Transmis dans le champ « bon » du message
+// s'il tient dans la limite FCM (4 Ko de données), sinon découpé en
+// PARTIES_MAX messages au plus (champs partie, parties, envoi) : l'appli
+// l'affiche alors sans attendre Drive. Au-delà, le message part sans lui et
+// l'appli télécharge le bon sur Drive, comme avant.
 //
 // Les deux routes exigent « Authorization: Bearer RELAY_SECRET ».
 
@@ -16,6 +17,8 @@ const KV_TOKEN_KEY = "device_token";
 const FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
 // Limite FCM : 4096 octets pour l'ensemble des clés et valeurs de « data ».
 const BON_MAX = 3600;
+// Nombre maximal de messages pour un même bon.
+const PARTIES_MAX = 4;
 
 function unauthorized() {
   return new Response("Unauthorized", { status: 401 });
@@ -167,31 +170,44 @@ export default {
       } catch {
         return new Response("FIREBASE_SERVICE_ACCOUNT_JSON mal configuré", { status: 500 });
       }
-      const data = { type: "nouvelle_commande", numero: String(payload.numero || "") };
+      const base = { type: "nouvelle_commande", numero: String(payload.numero || "") };
       const bon = typeof payload.bon === "string" ? payload.bon : "";
-      if (bon && bon.length <= BON_MAX) {
-        data.bon = bon;
+      // Bon trop gros pour un message : découpé en morceaux de BON_MAX
+      // caractères, envoyés en même temps (partie/parties/envoi pour que
+      // l'appli les rassemble).
+      const morceaux = [];
+      if (bon && bon.length <= BON_MAX * PARTIES_MAX) {
+        for (let i = 0; i < bon.length; i += BON_MAX) morceaux.push(bon.slice(i, i + BON_MAX));
+      }
+      let messages = [base];
+      if (morceaux.length === 1) {
+        messages = [{ ...base, bon: morceaux[0] }];
+      } else if (morceaux.length > 1) {
+        const envoi = String(Date.now());
+        messages = morceaux.map((m, i) => ({
+          ...base, bon: m, partie: String(i + 1), parties: String(morceaux.length), envoi,
+        }));
       }
       try {
-        await sendFcmData(serviceAccount, deviceToken, data);
+        await Promise.all(messages.map((d) => sendFcmData(serviceAccount, deviceToken, d)));
       } catch (err) {
-        if (!data.bon) {
+        if (!morceaux.length) {
           console.log(`notify: échec envoi FCM : ${err.message}`);
           return new Response(`Echec envoi FCM : ${err.message}`, { status: 502 });
         }
-        // Refus avec le bon (taille ?) : renvoi sans, l'appli ira sur Drive.
+        // Refus avec le bon : message sans bon, l'appli ira sur Drive.
         console.log(`notify: échec avec le bon, renvoi sans : ${err.message}`);
-        delete data.bon;
+        morceaux.length = 0;
         try {
-          await sendFcmData(serviceAccount, deviceToken, data);
+          await sendFcmData(serviceAccount, deviceToken, base);
         } catch (err2) {
           console.log(`notify: échec envoi FCM : ${err2.message}`);
           return new Response(`Echec envoi FCM : ${err2.message}`, { status: 502 });
         }
       }
-      // « bon » dans la réponse : aut_prep sait si l'appli a reçu le bon dans
-      // le message ou doit aller le chercher sur Drive.
-      return new Response(data.bon ? "OK bon" : "OK", { status: 200 });
+      // « OK bon N » : aut_prep sait que l'appli a reçu le bon (en N messages)
+      // et n'a pas à aller le chercher sur Drive.
+      return new Response(morceaux.length ? `OK bon ${morceaux.length}` : "OK", { status: 200 });
     }
 
     return new Response("Not found", { status: 404 });
