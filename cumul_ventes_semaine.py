@@ -4,6 +4,11 @@ Cumule les ventes de la semaine en cours (lundi → dernier jour de vente, samed
 par défaut : le dimanche n'a jamais de ventes, comme dans controle_stocks.py).
 Sauvegarde ventes_SXX.csv (XX = numéro de semaine sur 2 chiffres) et l'archive
 sur Drive dans MobuDrive_Config_archives > Archives > VMS.
+
+Dépose ensuite vms.xlsx dans MobUDrive_Bons : VMS (moyenne des ventes de la
+semaine qui vient d'être cumulée et des deux précédentes, soit 3 semaines) de
+tous les produits du dernier export de stock (j.xlsx). C'est le seul endroit
+où vms.xlsx est mis à jour (pas à chaque lancement du contrôle de stocks).
 """
 import csv
 import os
@@ -76,6 +81,28 @@ def main():
     print(f"\nCumul semaine {numero_semaine:02d} sauvegardé : {chemin_ventes} "
           f"({len(ventes)} gencods, {sum(ventes.values())} produits)")
     cs.upload_to_archive(chemin_ventes, "VMS", root_id=cs.DRIVE_CONFIG_FOLDER_ID)
+
+    publier_vms(lundi)
+
+
+def publier_vms(lundi):
+    """VMS de tous les produits du dernier export de stock (j.xlsx),
+    moyenne des ventes de la semaine qui vient d'être cumulée (lundi =
+    son lundi) et des deux précédentes (3 semaines). Dépose vms.xlsx dans
+    MobUDrive_Bons. N'écrit rien si l'export est introuvable."""
+    print("\nCalcul VMS (tous les produits de l'export) pour vms.xlsx MobUDrive …")
+    chemin_export = cs.telecharger_fichier_controle(
+        "j.xlsx", dest=os.path.join(cs.WORK_DIR, "j_vms.xlsx"))
+    if not chemin_export:
+        print("  j.xlsx introuvable — vms.xlsx non mis à jour.")
+        return
+    stock_export, _, _ = cs.lire_stock(chemin_export, classeur_requis=False)
+    gencods = sorted(stock_export)
+    # La semaine cumulée (celle de `lundi`) est incluse dans la moyenne : on
+    # se place à son lundi suivant, dont les 3 semaines précédentes (au sens
+    # de calculer_vms) sont alors cette semaine et les deux d'avant.
+    vms = cs.calculer_vms(gencods, lundi + timedelta(weeks=1), nb_semaines=3)
+    cs.publier_vms_mobudrive(gencods, vms)
 
 
 if __name__ == "__main__":
