@@ -8,8 +8,14 @@ chaque modification de ce dossier poussée sur main.
   appareil, clé `device_token` du KV `PUSH_TOKENS`).
 - `POST /notify` `{numero[, bon]}` : aut_prep signale un nouveau bon.
   Message envoyé : `{type: "nouvelle_commande", numero[, bon]}`.
+- `POST /notify-stock` (corps ignoré) : aut_prep signale que stock.xlsx et/ou
+  vms.xlsx viennent d'être déposés dans MobUDrive_Bons.
+  Message envoyé : `{type: "maj_stock"}`, jamais de fichier joint (bien trop
+  volumineux pour un message FCM) : l'appli retélécharge elle-même stock.xlsx
+  et vms.xlsx depuis MobUDrive_Bons dès réception, sans attendre que
+  l'utilisateur force la mise à jour depuis les paramètres.
 
-Les deux routes exigent `Authorization: Bearer RELAY_SECRET`.
+Toutes les routes exigent `Authorization: Bearer RELAY_SECRET`.
 
 ## Bon joint au message
 

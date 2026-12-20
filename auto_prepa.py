@@ -576,6 +576,39 @@ def notifier_appli_prepa(numero, bon=None):
     return False
 
 
+def notifier_appli_stock():
+    """Push immediat vers l'appli de preparation (meme worker Cloudflare
+    « notif ») pour signaler que stock.xlsx et/ou vms.xlsx viennent d'etre
+    deposes dans MobUDrive_Bons : l'appli les retelecharge sans attendre que
+    l'utilisateur force la mise a jour depuis les parametres. Jamais de
+    fichier joint au push (bien trop volumineux), juste le signal.
+    Facultatif (PUSH_RELAY_URL + PUSH_RELAY_SECRET) ; un echec ne bloque rien."""
+    url = (os.environ.get("PUSH_RELAY_URL") or os.environ.get("PUSH_DELAY_URL") or "").strip()
+    secret = (os.environ.get("PUSH_RELAY_SECRET") or os.environ.get("PUSH_DELAY_SECRET") or "").strip()
+    if not url or not secret:
+        return False
+    if "://" not in url:
+        url = "https://" + url
+    chemin = urllib.parse.urlsplit(url).path
+    if chemin in ("", "/"):
+        url = url.rstrip("/") + "/notify-stock"
+    elif chemin.rstrip("/").endswith("/notify"):
+        url = url[:url.rfind("/notify")] + "/notify-stock"
+    req = urllib.request.Request(
+        url, data=b"{}", method="POST",
+        headers={"Authorization": f"Bearer {secret}", "Content-Type": "application/json",
+                 "User-Agent": "enbmobile-auto-prepa"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as rep:
+            print(f"    Appli de prepa notifiee (stock a jour, HTTP {rep.status})")
+            return True
+    except urllib.error.HTTPError as e:
+        print(f"    Notification stock refusee (HTTP {e.code})")
+    except Exception as e:
+        print(f"    Notification stock impossible ({type(e).__name__})")
+    return False
+
+
 def upload_bon(drive_svc, local_path, folder_id=None):
     """Depose un fichier dans folder_id (DRIVE_BONS_FOLDER_ID par defaut),
     ecrase s'il existe deja."""
