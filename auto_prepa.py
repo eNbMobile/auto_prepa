@@ -1415,26 +1415,48 @@ def _dossier_annulations(drive_svc, creer=True):
         return None
 
 
+# Identifiant Drive du registre, retenu pour le processus : un aut_prep
+# prechauffe le trouve avant la commande, puis ne fait plus qu'un
+# telechargement (≈ 1 s de moins sur le chemin du bon).
+_ID_REGISTRE_ANNULATIONS = None
+
+
+def _telecharger_texte(drive_svc, file_id):
+    buf = io.BytesIO()
+    dl = MediaIoBaseDownload(buf, drive_svc.files().get_media(fileId=file_id))
+    done = False
+    while not done:
+        _, done = dl.next_chunk()
+    return buf.getvalue().decode("utf-8", errors="replace")
+
+
 def _lire_registre_annulations(drive_svc, creer=False):
     """Retourne ({numero: 'AAAA-MM-JJ'}, file_id ou None) du registre Drive."""
-    folder_id = _dossier_annulations(drive_svc, creer=creer)
-    if not folder_id:
-        return {}, None
-    try:
-        res = drive_svc.files().list(
-            q=(f"name='{_FICHIER_ANNULATIONS}' and '{folder_id}' in parents "
-               f"and trashed=false"),
-            fields="files(id)",
-        ).execute()
-        files = res.get("files", [])
-        if not files:
+    global _ID_REGISTRE_ANNULATIONS
+    contenu = None
+    file_id = _ID_REGISTRE_ANNULATIONS
+    if file_id:
+        try:
+            contenu = _telecharger_texte(drive_svc, file_id)
+        except Exception:  # noqa: BLE001 - supprime/deplace : recherche complete
+            _ID_REGISTRE_ANNULATIONS = file_id = None
+    if contenu is None:
+        folder_id = _dossier_annulations(drive_svc, creer=creer)
+        if not folder_id:
             return {}, None
-        buf = io.BytesIO()
-        dl = MediaIoBaseDownload(buf, drive_svc.files().get_media(fileId=files[0]["id"]))
-        done = False
-        while not done:
-            _, done = dl.next_chunk()
-        contenu = buf.getvalue().decode("utf-8", errors="replace")
+    try:
+        if contenu is None:
+            res = drive_svc.files().list(
+                q=(f"name='{_FICHIER_ANNULATIONS}' and '{folder_id}' in parents "
+                   f"and trashed=false"),
+                fields="files(id)",
+            ).execute()
+            files = res.get("files", [])
+            if not files:
+                return {}, None
+            file_id = files[0]["id"]
+            contenu = _telecharger_texte(drive_svc, file_id)
+            _ID_REGISTRE_ANNULATIONS = file_id
         registre = {}
         for ligne in contenu.splitlines():
             ligne = ligne.strip()
@@ -1444,7 +1466,7 @@ def _lire_registre_annulations(drive_svc, creer=False):
             numero = numero.strip()
             if numero:
                 registre[numero] = jour.strip()
-        return registre, files[0]["id"]
+        return registre, file_id
     except Exception as e:
         print(f"    Lecture {_FICHIER_ANNULATIONS} echouee : {e}")
         return {}, None
@@ -3350,6 +3372,10 @@ def _prechauffer():
     if MOTEUR_PREPA == "python" and not config_manquante():
         _TABLES_MOTEUR = prepa_drive_degrade.charger_tables(WORK_DIR)
     _EMPREINTES_PRECHAUFFE = dict(_EMPREINTES_MEMO[1] or {})
+    try:
+        commandes_annulees(build("drive", "v3", credentials=creds))  # retient l'id du registre
+    except Exception:  # noqa: BLE001 - relu en entier au depart
+        pass
     print("[jalon] prechargement pret", flush=True)
     if not sys.stdin.readline().strip():
         sys.exit(0)
