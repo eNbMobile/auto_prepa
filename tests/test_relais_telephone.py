@@ -5,7 +5,16 @@ import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 
+import pytest
+
 import relais_telephone as rt
+
+
+@pytest.fixture(autouse=True)
+def _sans_prechauffage(monkeypatch):
+    # Jamais de vrai aut_prep lancé en arrière-plan pendant les tests.
+    monkeypatch.setenv("RELAIS_PRECHAUFFE", "0")
+    monkeypatch.setattr(rt, "PRECHAUFFE", None)
 
 
 def test_jeton_valide():
@@ -164,3 +173,63 @@ def test_anticipation_en_echec_repassee_a_github(monkeypatch, tmp_path):
     rt.executer_anticipation(str(chemin))
     assert dispatches[0]["event_type"] == "anticipation_assemble"
     assert not chemin.exists()
+
+
+FAUX_AUT_PREP = """
+import sys
+print("[jalon] demarrage auto_prepa")
+print("[jalon] prechargement pret", flush=True)
+if not sys.stdin.readline().strip():
+    sys.exit(0)
+print("[jalon] depart")
+print("commande traitee")
+sys.exit(int(sys.argv[1]) if len(sys.argv) > 1 else 0)
+"""
+
+
+def _faux_prechauffe(monkeypatch, tmp_path, contenu=FAUX_AUT_PREP):
+    (tmp_path / "auto_prepa.py").write_text(contenu)
+    monkeypatch.setattr(rt, "ICI", str(tmp_path))
+    monkeypatch.setattr(rt, "DOSSIER_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(rt, "DOSSIER_LOGS", str(tmp_path / "logs"))
+    monkeypatch.setattr(rt, "mettre_a_jour_code", lambda: None)
+
+
+def test_run_prechauffe_part_au_signal(monkeypatch, tmp_path):
+    _faux_prechauffe(monkeypatch, tmp_path)
+    appels = []
+    monkeypatch.setattr(rt, "signaler_fin", lambda: appels.append("termine"))
+    monkeypatch.setattr(rt, "relancer_sur_github", lambda r: appels.append("github"))
+    monkeypatch.setattr(rt, "lancer_horodate",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("lancement normal")))
+    pre = rt.Prechauffe()
+    assert pre.attendre(20)
+    rt.PRECHAUFFE = pre
+    rt.executer_run({"source": "gmail"})
+    assert appels == ["termine"]
+    assert rt.PRECHAUFFE is None  # RELAIS_PRECHAUFFE=0 : pas de suivant
+    journal = next((tmp_path / "logs").iterdir()).read_text()
+    assert "(aut_prep préchauffé)" in journal
+    assert journal.index("prechargement pret") < journal.index("depart") < journal.index("commande traitee")
+    assert "fin (code 0)" in journal
+    import os
+    assert not os.path.exists(pre.work_dir)
+
+
+def test_prechauffe_mort_repli_lancement_normal(monkeypatch, tmp_path):
+    _faux_prechauffe(monkeypatch, tmp_path, "import sys; sys.exit(3)")
+    lances = []
+    monkeypatch.setattr(rt, "signaler_fin", lambda: None)
+    monkeypatch.setattr(rt, "lancer_horodate", lambda *a, **k: lances.append(a[0]) or 0)
+    rt.PRECHAUFFE = rt.Prechauffe()
+    rt.executer_run({"source": "gmail"})
+    assert len(lances) == 1 and lances[0][1].endswith("bootstrap.py")
+
+
+def test_prechauffe_arrete_sans_signal(monkeypatch, tmp_path):
+    _faux_prechauffe(monkeypatch, tmp_path)
+    pre = rt.Prechauffe()
+    assert pre.attendre(20)
+    pre.proc.stdin.close()
+    assert pre.proc.wait(timeout=10) == 0
+    pre.arreter()
