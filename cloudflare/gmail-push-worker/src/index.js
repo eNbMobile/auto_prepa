@@ -76,10 +76,10 @@ const URL_TELEPHONE = 'http://127.0.0.1:8787/lancer';
 // Le téléphone doit seulement accepter la demande (le traitement se fait ensuite
 // en tâche de fond) : au-delà de ce délai, on bascule sur GitHub.
 const DELAI_REPONSE_RELAIS_MS = 5000;
-// Tests en cours sur le téléphone : false = pas de bascule sur GitHub quand il
-// ne répond pas sous DELAI_REPONSE_RELAIS_MS (la demande est alors perdue ; le
-// garde-fou de 20 min reste actif). Remettre à true après les tests.
-const BASCULE_SI_TELEPHONE_MUET = false;
+// Tests en cours sur le téléphone : false = aucun secours GitHub (téléphone
+// muet, sans battement, échec signalé par /secours, garde-fou de 20 min) ; tout
+// passe par le téléphone, même sans battement récent. Remettre à true après.
+const SECOURS_GITHUB = false;
 
 async function lancer(env, fichier, inputs) {
   const reponse = await fetch(
@@ -108,7 +108,7 @@ async function lancer(env, fichier, inputs) {
  */
 async function declencher(env, inputs, battement) {
   const vivant = battement && (Date.now() - battement) < DELAI_BATTEMENT_MS;
-  if (env.TELEPHONE && vivant) {
+  if (env.TELEPHONE && (vivant || !SECOURS_GITHUB)) {
     try {
       const delai = new Promise((_, refus) => setTimeout(
         () => refus(Object.assign(new Error('délai'), { name: 'TimeoutError' })),
@@ -126,9 +126,9 @@ async function declencher(env, inputs, battement) {
     } catch (err) {
       console.log(`téléphone injoignable (${err && err.name}) → bascule sur GitHub`);
     }
-    if (!BASCULE_SI_TELEPHONE_MUET) {
-      console.log('bascule sur GitHub suspendue (tests) : demande non relancée');
-      return { ok: true, executant: 'telephone (muet, sans bascule)' };
+    if (!SECOURS_GITHUB) {
+      console.log('secours GitHub suspendu (tests) : demande non relancée');
+      return { ok: true, executant: 'telephone (muet, sans secours)' };
     }
   } else if (env.TELEPHONE) {
     console.log('téléphone sans battement récent → GitHub');
@@ -241,10 +241,12 @@ export class Debounce {
     if (e.pending) {
       console.log('garde-fou (alarme) : notification en attente jamais traitée → relance automatique');
       await this.demarrer(now);
-      await lancer(this.env, 'auto_prepa.yml', {
+      const inputs = {
         force: 'true', source: 'gmail-alarme',
         trace: 'garde-fou anti-blocage (20 min) : relance automatique sans notification',
-      });
+      };
+      if (SECOURS_GITHUB) await lancer(this.env, 'auto_prepa.yml', inputs);
+      else await declencher(this.env, inputs, e.battement);
     } else if (e.inFlight) {
       console.log('garde-fou (alarme) : cycle périmé sans rien en attente → état remis à zéro');
       await this.arreter();
@@ -340,6 +342,10 @@ export default {
     // GitHub qui signalera /termine (garde-fou de 20 min sinon).
     if (url.pathname === '/secours') {
       if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
+      if (!SECOURS_GITHUB) {
+        console.log('secours demandé par le téléphone → ignoré (secours GitHub suspendu)');
+        return new Response(null, { status: 204 });
+      }
       let corps = {};
       try { corps = await request.json(); } catch {}
       const ok = await lancer(env, 'auto_prepa.yml', {
