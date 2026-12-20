@@ -148,7 +148,7 @@ def _marquer_email(gmail_svc, msg_id, label_id):
     except Exception as e:
         print(f"    Marquage email echoue : {e}")
 
-def telecharger_bons_email(gmail_svc, cache_dir):
+def telecharger_bons_email(gmail_svc, cache_dir, a_marquer=None):
     """
     Lit les emails de confirmation (no-reply@systeme-u.fr),
     telecharge bon_encaissement.pdf => BonDeCommande_XXX.pdf dans cache_dir.
@@ -160,8 +160,10 @@ def telecharger_bons_email(gmail_svc, cache_dir):
     ensuite — et une commande reprise volontairement (email replace en boite
     de reception apres une mise a jour des gencod) ne duplique plus ses lignes
     de suivi, traiter_commande_pdf les nettoyant avant de les reecrire.
+
+    a_marquer (liste) : les emails ne sont pas libellises ici, leurs ids y
+    sont ajoutes (libellisation faite hors du chemin du bon, cf. _main).
     """
-    label_id = _get_or_create_gmail_label(gmail_svc, GMAIL_LABEL_CONF)
     q = f'from:{GMAIL_CONF_FROM} subject:"{GMAIL_CONF_SUBJECT}" -label:{GMAIL_LABEL_CONF}'
 
     try:
@@ -175,6 +177,8 @@ def telecharger_bons_email(gmail_svc, cache_dir):
         return {}
 
     print(f"  {len(messages)} email(s) de confirmation a traiter.")
+    label_id = (_get_or_create_gmail_label(gmail_svc, GMAIL_LABEL_CONF)
+                if a_marquer is None else None)
     nouveaux = {}  # {filename: (dossier_jj_mm, dossier_mm_aaaa)}
 
     for m in messages:
@@ -225,7 +229,10 @@ def telecharger_bons_email(gmail_svc, cache_dir):
             if msg.get('internalDate'):
                 RECEPTION_EMAIL_COMMANDE[numero] = datetime.fromtimestamp(
                     int(msg['internalDate']) / 1000, tz=_TZ)
-            _marquer_email(gmail_svc, m['id'], label_id)
+            if a_marquer is None:
+                _marquer_email(gmail_svc, m['id'], label_id)
+            else:
+                a_marquer.append(m['id'])
 
         except Exception as e:
             print(f"    Erreur traitement email : {e}")
@@ -558,26 +565,37 @@ def annuler_commande(drive_svc, gmail_svc, sheets_svc, numero):
     _uploader_annulation_drive(drive_svc, numero)
 
 
-def traiter_modifications_clients(drive_svc, gmail_svc, sheets_svc,
-                                   shopopop_token=None, shopopop_drive_id=None, shopopop_connecte=False):
-    """Lit les mails de modification de commande, supprime les anciens bons, archive les mails.
-    Retourne (shopopop_token, shopopop_drive_id, shopopop_connecte) tels que
-    recus : aucune connexion Shopopop n'est plus ouverte ici (la commande de
-    remplacement est inscrite par le traitement de son propre email)."""
+def _lister_modifications(gmail_svc):
+    """Mails de modification/annulation pas encore traites ([] si Gmail est
+    inaccessible)."""
     try:
-        label_id = _get_or_create_gmail_label(gmail_svc, GMAIL_LABEL_NOM)
         messages = []
         for subj in GMAIL_MODIF_SUBJECTS:
             q = f'subject:"{subj}" -label:{GMAIL_LABEL_NOM}'
             res = gmail_svc.users().messages().list(
                 userId='me', q=q, maxResults=50).execute()
             messages += res.get('messages', [])
+        return messages
     except Exception as e:
         print(f"  Gmail inaccessible ({e}) - modifications/annulations ignorees.")
-        return shopopop_token, shopopop_drive_id, shopopop_connecte
+        return []
 
+
+def traiter_modifications_clients(drive_svc, gmail_svc, sheets_svc,
+                                   shopopop_token=None, shopopop_drive_id=None, shopopop_connecte=False,
+                                   messages=None):
+    """Lit les mails de modification de commande, supprime les anciens bons, archive les mails.
+    Retourne (shopopop_token, shopopop_drive_id, shopopop_connecte) tels que
+    recus : aucune connexion Shopopop n'est plus ouverte ici (la commande de
+    remplacement est inscrite par le traitement de son propre email).
+
+    messages : liste deja lue par _lister_modifications (en parallele des
+    confirmations) ; None = la lire ici."""
+    if messages is None:
+        messages = _lister_modifications(gmail_svc)
     if not messages:
         return shopopop_token, shopopop_drive_id, shopopop_connecte
+    label_id = _get_or_create_gmail_label(gmail_svc, GMAIL_LABEL_NOM)
 
     print(f"  {len(messages)} mail(s) de modification/annulation a traiter.")
     for m in messages:
@@ -677,12 +695,8 @@ def upload_bon(drive_svc, local_path, folder_id=None):
         return False
     filename = os.path.basename(local_path)
 
-    try:
-        drive_svc.files().get(fileId=folder_id, fields="id").execute()
-    except Exception as e:
-        print(f"    Dossier Drive inaccessible (ID={folder_id}) : {e}")
-        return False
-
+    # Pas de lecture prealable du dossier (≈ 0,5 s sur le chemin du bon) : un
+    # dossier inaccessible fait echouer la creation ci-dessous, signalee.
     try:
         res = drive_svc.files().list(
             q=f"name='{filename}' and '{folder_id}' in parents and trashed=false",
@@ -709,7 +723,9 @@ def upload_bon(drive_svc, local_path, folder_id=None):
         print(f"    {filename} => Drive OK")
         return True
     except Exception as e:
-        print(f"    {filename} => Drive ECHEC : {e}")
+        statut = getattr(getattr(e, "resp", None), "status", None)
+        print(f"    {filename} => Drive ECHEC ({type(e).__name__}"
+              f"{f' HTTP {statut}' if statut else ''})")
         return False
 
 
@@ -3287,14 +3303,25 @@ def _prechauffer():
     return creds
 
 
-def _verifier_config_prechauffee(drive_svc):
+def _empreintes_fraiches(drive_svc):
+    """Empreintes Drive actuelles de la config surveillee (memo du run remis a
+    zero : celles du prechargement ont pu changer)."""
+    global _EMPREINTES_MEMO
+    _EMPREINTES_MEMO = (None, None)
+    return _empreintes_config_drive(drive_svc, _noms_config_surveilles())
+
+
+def _verifier_config_prechauffee(drive_svc, apres=None):
     """Au depart d'un run prechauffe : une requete Drive suffit a verifier que
     la config n'a pas change depuis le prechargement ; sinon elle est
-    rechargee (et le moteur relit ses fichiers)."""
+    rechargee (et le moteur relit ses fichiers). apres : empreintes deja lues
+    (en parallele de Gmail, cf. _lectures_paralleles)."""
     global _EMPREINTES_MEMO, _TABLES_MOTEUR
     noms = _noms_config_surveilles()
-    _EMPREINTES_MEMO = (None, None)
-    apres = _empreintes_config_drive(drive_svc, noms)
+    if apres is None:
+        apres = _empreintes_fraiches(drive_svc)
+    else:
+        _EMPREINTES_MEMO = (drive_svc, dict(apres))
     if not apres:
         print("  Config prechargee conservee (empreintes Drive indisponibles).")
         return
@@ -3319,8 +3346,6 @@ def _main(creds=None):
     drive_svc = build("drive", "v3", credentials=creds)
     gmail_svc = build("gmail", "v1", credentials=creds)
     sheets_svc = build("sheets", "v4", credentials=creds)
-    if prechauffe:
-        _verifier_config_prechauffee(drive_svc)
     # chemin_prepa_ramasse.csv n'est plus renvoye sur Drive a chaque run :
     # il vient d'en etre telecharge et n'est modifie qu'a la main (mensuel).
 
@@ -3330,13 +3355,29 @@ def _main(creds=None):
     # chaque run.
     shopopop_token, shopopop_drive_id, shopopop_connecte = None, None, False
 
-    shopopop_token, shopopop_drive_id, shopopop_connecte = traiter_modifications_clients(
-        drive_svc, gmail_svc, sheets_svc,
-        shopopop_token, shopopop_drive_id, shopopop_connecte)
+    # Tout ce qui n'est que lecture (mails de modification, depots manuels,
+    # registre des annulations, empreintes de la config prechargee) est lu
+    # pendant que Gmail fournit les nouvelles commandes ; les confirmations
+    # ne sont libellisees qu'une fois la config verifiee (plus bas).
+    a_marquer = []
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        lectures = pool.submit(_lectures_paralleles, drive_svc, gmail_svc, prechauffe)
+        nouveaux = telecharger_bons_email(gmail_svc, CACHE_DIR, a_marquer)
+        lu = lectures.result()
+    if prechauffe:
+        _verifier_config_prechauffee(drive_svc, lu["empreintes"])
+
+    annulees = lu["annulees"]
+    if lu["modifications"]:
+        shopopop_token, shopopop_drive_id, shopopop_connecte = traiter_modifications_clients(
+            drive_svc, gmail_svc, sheets_svc,
+            shopopop_token, shopopop_drive_id, shopopop_connecte,
+            messages=lu["modifications"])
+        annulees = None  # le registre vient peut-etre de changer : relu
 
     # Sans binaire ni config d'adressage, aucun bon ne peut etre genere. Les
-    # emails de confirmation sont libellises des leur telechargement et ne
-    # repassent jamais : on ne les touche pas, le run suivant les reprendra.
+    # emails de confirmation ne sont pas encore libellises : on ne les touche
+    # pas, le run suivant les reprendra.
     print("[jalon] modifications clients traitees")
     manquants = config_manquante()
     if manquants:
@@ -3347,13 +3388,48 @@ def _main(creds=None):
                                shopopop_token, shopopop_drive_id, shopopop_connecte)
         sys.exit(1)
 
-    try:
-        shopopop_token, shopopop_drive_id, shopopop_connecte = _traiter_nouvelles_commandes(
-            drive_svc, gmail_svc, sheets_svc, heure_cron,
-            shopopop_token, shopopop_drive_id, shopopop_connecte)
-    finally:
-        _rattrapages_livraison(drive_svc, gmail_svc, sheets_svc,
-                               shopopop_token, shopopop_drive_id, shopopop_connecte)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        if a_marquer:
+            pool.submit(_marquer_confirmations, gmail_svc, a_marquer)
+        try:
+            shopopop_token, shopopop_drive_id, shopopop_connecte = _traiter_nouvelles_commandes(
+                drive_svc, gmail_svc, sheets_svc, heure_cron,
+                shopopop_token, shopopop_drive_id, shopopop_connecte,
+                recuperes=(nouveaux, lu["manuels"], annulees))
+        finally:
+            _rattrapages_livraison(drive_svc, gmail_svc, sheets_svc,
+                                   shopopop_token, shopopop_drive_id, shopopop_connecte)
+
+
+def _service_parallele(nom, version, defaut):
+    """Service Google propre au thread appelant (un service googleapiclient
+    ne doit pas servir a deux threads)."""
+    if _CREDS is None:
+        return defaut
+    return build(nom, version, credentials=_CREDS, cache_discovery=False)
+
+
+def _lectures_paralleles(drive_svc, gmail_svc, prechauffe):
+    """Lectures faites pendant que Gmail fournit les nouvelles commandes."""
+    gmail = _service_parallele("gmail", "v1", gmail_svc)
+    drive = _service_parallele("drive", "v3", drive_svc)
+    lu = {"modifications": _lister_modifications(gmail)}
+    lu["manuels"], lu["annulees"] = _verifications_drive_rares(drive)
+    lu["empreintes"] = None
+    if prechauffe:
+        try:
+            lu["empreintes"] = _empreintes_fraiches(drive)
+        except Exception as e:  # noqa: BLE001
+            print(f"  Empreintes de la config illisibles ({type(e).__name__})")
+    return lu
+
+
+def _marquer_confirmations(gmail_svc, ids):
+    """Libellise les emails de confirmation recuperes (hors du chemin du bon)."""
+    gmail = _service_parallele("gmail", "v1", gmail_svc)
+    label_id = _get_or_create_gmail_label(gmail, GMAIL_LABEL_CONF)
+    for msg_id in ids:
+        _marquer_email(gmail, msg_id, label_id)
 
 
 # Identifiants Google du run, pour ouvrir un second service Drive dans un
@@ -3361,12 +3437,10 @@ def _main(creds=None):
 _CREDS = None
 
 
-def _verifications_drive_rares(drive_svc):
+def _verifications_drive_rares(svc):
     """Depots manuels et registre des annulations, lus pendant que Gmail
     recupere les nouvelles commandes (≈ 2 s de Drive retires du chemin du
     bon). Retourne ((nouveaux_manuels, depots_manuels), annulees)."""
-    svc = (build("drive", "v3", credentials=_CREDS, cache_discovery=False)
-           if _CREDS is not None else drive_svc)
     try:
         manuels = telecharger_bons_traitement_manuel(svc, CACHE_DIR)
     except Exception as e:  # noqa: BLE001
@@ -3381,13 +3455,20 @@ def _verifications_drive_rares(drive_svc):
 
 
 def _traiter_nouvelles_commandes(drive_svc, gmail_svc, sheets_svc, heure_cron,
-                                 shopopop_token, shopopop_drive_id, shopopop_connecte):
-    """Recupere et traite les nouvelles commandes (emails et depots manuels).
+                                 shopopop_token, shopopop_drive_id, shopopop_connecte,
+                                 recuperes=None):
+    """Traite les nouvelles commandes (emails et depots manuels).
+    recuperes : (nouveaux, (nouveaux_manuels, depots_manuels), annulees) deja
+    lus par _main (annulees None = a relire) ; None = tout lire ici.
     Retourne (shopopop_token, shopopop_drive_id, shopopop_connecte)."""
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        verifs = pool.submit(_verifications_drive_rares, drive_svc)
-        nouveaux = telecharger_bons_email(gmail_svc, CACHE_DIR)
-        (nouveaux_manuels, depots_manuels), annulees = verifs.result()
+    if recuperes is None:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            verifs = pool.submit(_verifications_drive_rares,
+                                 _service_parallele("drive", "v3", drive_svc))
+            nouveaux = telecharger_bons_email(gmail_svc, CACHE_DIR)
+            (nouveaux_manuels, depots_manuels), annulees = verifs.result()
+    else:
+        nouveaux, (nouveaux_manuels, depots_manuels), annulees = recuperes
 
     # Bons deposes a la main sur Drive (commande sans email de confirmation) :
     # meme traitement que ceux recus par email, a partir d'ici.
