@@ -176,30 +176,50 @@ class Flux:
         return vals
 
 
-class Buf:
-    """Tableau char du C initialise a 0 : lecture hors bornes = 0."""
+_ZEROS_AVANT = {i: 0 for i in range(-64, 0)}
+
+
+class Buf(dict):
+    """Tableau char du C initialise a 0 : lecture hors bornes = 0.
+
+    dict d'index plutot que liste : la lecture d'un index present (le cas
+    courant, y compris les index negatifs prealablement mis a 0) se fait sans
+    appel de methode Python — les parseurs lisent plusieurs millions de
+    caracteres par bon. Ecriture a un index negatif ignoree, comme avant."""
 
     def __init__(self):
-        self.t = []
+        super().__init__(_ZEROS_AVANT)
 
-    def __getitem__(self, i):
-        return self.t[i] if 0 <= i < len(self.t) else 0
+    def __missing__(self, i):
+        return 0
 
     def __setitem__(self, i, v):
-        if i < 0:
-            return
-        if i >= len(self.t):
-            self.t.extend([0] * (i + 1 - len(self.t)))
-        self.t[i] = v
+        if i >= 0:
+            dict.__setitem__(self, i, v)
 
     def cstr(self):
         """Contenu jusqu'au premier octet nul (%s du C)."""
         out = bytearray()
-        for v in self.t:
-            if v == 0:
+        i = 0
+        while True:
+            v = self.get(i)
+            if not v:
                 break
             out.append(v & 0xFF)
+            i += 1
         return bytes(out)
+
+
+def _fin(L, j, motif):
+    """bytes(L[j-len+1 .. j]) == motif, en testant d'abord le dernier
+    caractere (motifs ASCII : L[p] & 0xFF == c equivaut a L[p] == c)."""
+    if L[j] != motif[-1]:
+        return False
+    d = j - len(motif) + 1
+    for k, c in enumerate(motif):
+        if L[d + k] != c:
+            return False
+    return True
 
 
 def lire_jusqua(flux, fin, buf=None):
@@ -558,10 +578,10 @@ class Moteur:
                         subs = 0
                     if L[j] == _o("A"):
                         subs = 1
-                if bytes(L[p] & 0xFF for p in range(j - 10, j + 1)) == b"Pas de sacs":
+                if _fin(L, j, b"Pas de sacs"):
                     base.ajouter(",Pas de sacs\n")
                     sacs = 1
-                if bytes(L[p] & 0xFF for p in range(j - 7, j + 1)) == b"Sac(s) f":
+                if _fin(L, j, b"Sac(s) f"):
                     base.ajouter(",Sac(s) facturé(s)\n")
                     sacs = 1
                 if i == 36 and sacs == 0:
@@ -747,7 +767,7 @@ class Moteur:
                         and i > 34 and offre == 0 and j > 20):
                     recup_lib = 1
                     i_lib = i
-                if bytes(L[p] & 0xFF for p in range(j - 8, j + 1)) == b"AVANTAGES" and i < 40:
+                if _fin(L, j, b"AVANTAGES") and i < 40:
                     offre = 1
                 if i >= 40:
                     offre = 0
@@ -786,9 +806,9 @@ class Moteur:
                     pass_ = 1
                 if type_retrait[:1] in (b"L", b"P") and i == 30 and L[j] == NL:
                     base.ajouter(",Sac(s) facturé(s)\n")
-                if bytes(L[p] & 0xFF for p in range(j - 10, j + 1)) == b"Pas de sacs":
+                if _fin(L, j, b"Pas de sacs"):
                     base.ajouter(",Pas de sacs\n")
-                if bytes(L[p] & 0xFF for p in range(j - 7, j + 1)) == b"Sac(s) f":
+                if _fin(L, j, b"Sac(s) f"):
                     base.ajouter(",Sac(s) facturé(s)\n")
                 if recup_lib == 41 and i_lib < i:
                     if passage == 0:
@@ -797,9 +817,9 @@ class Moteur:
                         temp.supprimer()
                         new.ajouter(gencod)
                         passage = 1
-                    if bytes(L[p] & 0xFF for p in range(j - 5, j + 1)) == b".(Oui)":
+                    if _fin(L, j, b".(Oui)"):
                         new.ajouter(";OUI\n")
-                    elif bytes(L[p] & 0xFF for p in range(j - 4, j + 1)) == b"(Non)":
+                    elif _fin(L, j, b"(Non)"):
                         new.ajouter(";NON\n")
                     if L[j] == NL:
                         recup_lib = 0
@@ -827,9 +847,9 @@ class Moteur:
                         new.car(L[j])
                         gen += 1
                     if gen == 13:
-                        if bytes(L[p] & 0xFF for p in range(j - 5, j + 1)) == b".(Oui)":
+                        if _fin(L, j, b".(Oui)"):
                             new.ajouter(";OUI\n")
-                        elif bytes(L[p] & 0xFF for p in range(j - 4, j + 1)) == b"(Non)":
+                        elif _fin(L, j, b"(Non)"):
                             new.ajouter(";NON\n")
                         if L[j] == NL:
                             recup_lib = 0
@@ -841,7 +861,7 @@ class Moteur:
                                 temp.car(L[p])
                         temp.ajouter(";")
                     elif j > 14:
-                        if bytes(L[p] & 0xFF for p in range(j - 8, j + 1)) == b"dont TVA\n":
+                        if _fin(L, j, b"dont TVA\n"):
                             new.ajouter(";")
                             recup_lib = 31
                             i_lib = 1
