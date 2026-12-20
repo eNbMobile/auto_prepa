@@ -723,7 +723,9 @@ def upload_bon(drive_svc, local_path, folder_id=None):
         print(f"    {filename} => Drive OK")
         return True
     except Exception as e:
-        print(f"    {filename} => Drive ECHEC : {e}")
+        statut = getattr(getattr(e, "resp", None), "status", None)
+        print(f"    {filename} => Drive ECHEC ({type(e).__name__}"
+              f"{f' HTTP {statut}' if statut else ''})")
         return False
 
 
