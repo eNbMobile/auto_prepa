@@ -12,7 +12,8 @@ def _lancer(monkeypatch, modifications, manquants=(), ordre=None):
     monkeypatch.setattr(ap, "build", lambda *a, **k: object())
     monkeypatch.setattr(ap, "_preparer_run", lambda: "creds")
     monkeypatch.setattr(ap, "_lister_modifications", lambda g: list(modifications))
-    monkeypatch.setattr(ap, "_verifications_drive_rares", lambda d: (({}, {}), {"9"}))
+    monkeypatch.setattr(ap, "telecharger_bons_traitement_manuel", lambda d, c: ({}, {}))
+    monkeypatch.setattr(ap, "commandes_annulees", lambda d: {"9"})
 
     def confirmations(g, cache, a_marquer):
         a_marquer.append("mail1")
@@ -50,3 +51,23 @@ def test_config_manquante_emails_non_libellises(monkeypatch):
     with pytest.raises(SystemExit):
         _lancer(monkeypatch, [], manquants=["gencod_adresses.csv"], ordre=ordre)
     assert ordre == []  # rien de libellise ni de traite
+
+
+def test_lectures_simultanees(monkeypatch):
+    """Les quatre lectures tournent en meme temps, pas l'une apres l'autre."""
+    import threading
+    barriere = threading.Barrier(4, timeout=5)
+
+    def attendre(valeur):
+        def f(*a, **k):
+            barriere.wait()
+            return valeur
+        return f
+    monkeypatch.setattr(ap, "_CREDS", None)
+    monkeypatch.setattr(ap, "_lister_modifications", attendre([]))
+    monkeypatch.setattr(ap, "telecharger_bons_traitement_manuel", attendre(({}, {})))
+    monkeypatch.setattr(ap, "commandes_annulees", attendre(set()))
+    monkeypatch.setattr(ap, "_empreintes_config_drive", attendre({"a": "1"}))
+    lu = ap._lectures_paralleles(None, None, True)
+    assert lu == {"modifications": [], "manuels": ({}, {}), "annulees": set(),
+                  "empreintes": {"a": "1"}}

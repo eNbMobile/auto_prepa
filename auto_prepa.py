@@ -754,10 +754,18 @@ def _md5_fichier(chemin):
 _EMPREINTES_MEMO = (None, None)
 
 
-def _empreintes_config_drive(drive_svc, noms):
+def _empreintes_config_drive(drive_svc, noms, memo=True):
     """{nom: md5Checksum} des fichiers de config sur Drive, en une requete
-    (partagee par tout le run)."""
+    (partagee par tout le run ; memo=False : lecture fraiche, sans toucher au
+    memo du run, pour un thread)."""
     global _EMPREINTES_MEMO
+    if not memo:
+        res = drive_svc.files().list(
+            q=f"'{DRIVE_CONFIG_FOLDER_ID}' in parents and trashed=false",
+            fields="files(name,md5Checksum)", pageSize=200,
+        ).execute()
+        return {f["name"]: f["md5Checksum"] for f in res.get("files", [])
+                if f.get("md5Checksum") and f["name"] in noms}
     if _EMPREINTES_MEMO[0] is not drive_svc:
         try:
             res = drive_svc.files().list(
@@ -3410,18 +3418,42 @@ def _service_parallele(nom, version, defaut):
 
 
 def _lectures_paralleles(drive_svc, gmail_svc, prechauffe):
-    """Lectures faites pendant que Gmail fournit les nouvelles commandes."""
-    gmail = _service_parallele("gmail", "v1", gmail_svc)
-    drive = _service_parallele("drive", "v3", drive_svc)
-    lu = {"modifications": _lister_modifications(gmail)}
-    lu["manuels"], lu["annulees"] = _verifications_drive_rares(drive)
-    lu["empreintes"] = None
-    if prechauffe:
+    """Lectures faites pendant que Gmail fournit les nouvelles commandes,
+    chacune dans son propre thread (≈ 0,5 s par requete Google sur le
+    telephone : enchainees, elles depassaient la recuperation du mail)."""
+    def modifications():
+        return _lister_modifications(_service_parallele("gmail", "v1", gmail_svc))
+
+    def manuels():
         try:
-            lu["empreintes"] = _empreintes_fraiches(drive)
+            return telecharger_bons_traitement_manuel(
+                _service_parallele("drive", "v3", drive_svc), CACHE_DIR)
+        except Exception as e:  # noqa: BLE001
+            print(f"  Depots manuels non examines ({type(e).__name__})")
+            return {}, {}
+
+    def annulees():
+        try:
+            return commandes_annulees(_service_parallele("drive", "v3", drive_svc))
+        except Exception as e:  # noqa: BLE001
+            print(f"  Registre des annulations illisible ({type(e).__name__})")
+            return set()
+
+    def empreintes():
+        if not prechauffe:
+            return None
+        try:
+            return _empreintes_config_drive(_service_parallele("drive", "v3", drive_svc),
+                                            _noms_config_surveilles(), memo=False)
         except Exception as e:  # noqa: BLE001
             print(f"  Empreintes de la config illisibles ({type(e).__name__})")
-    return lu
+            return None
+
+    taches = {"modifications": modifications, "manuels": manuels,
+              "annulees": annulees, "empreintes": empreintes}
+    with ThreadPoolExecutor(max_workers=len(taches)) as pool:
+        futurs = {nom: pool.submit(f) for nom, f in taches.items()}
+        return {nom: f.result() for nom, f in futurs.items()}
 
 
 def _marquer_confirmations(gmail_svc, ids):
