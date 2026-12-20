@@ -514,10 +514,28 @@ def download_pdf(drive_svc, file_id, dest_path):
         f.write(buf.getvalue())
 
 
-def notifier_appli_prepa(numero):
+# Taille maximale du bon compresse (base64) glisse dans le push : la limite
+# FCM est de 4 Ko pour l'ensemble des donnees du message (meme valeur dans
+# cloudflare/notif-worker).
+PUSH_BON_MAX = 3600
+
+
+def bon_pour_push(chemin):
+    """bon_prepa compresse (zlib, niveau 9) puis encode en base64, ou None
+    s'il ne tient pas dans un message FCM."""
+    import zlib
+    with open(chemin, "rb") as fh:
+        b64 = base64.b64encode(zlib.compress(fh.read(), 9)).decode("ascii")
+    return b64 if len(b64) <= PUSH_BON_MAX else None
+
+
+def notifier_appli_prepa(numero, bon=None):
     """Push immediat vers l'appli de preparation (worker Cloudflare « notif »,
-    Firebase) des que bon_prepa_NUMERO.txt est sur Drive : elle le recupere
-    sans attendre sa synchronisation periodique, qui reste le filet de secours.
+    Firebase) : elle recupere bon_prepa_NUMERO.txt sans attendre sa
+    synchronisation periodique, qui reste le filet de secours.
+    bon : contenu deja compresse (bon_pour_push), joint au message pour que
+    l'appli l'affiche sans passer par Drive. Retourne True si le worker a
+    transmis le bon dans le message.
     Facultatif (PUSH_RELAY_URL + PUSH_RELAY_SECRET) ; un echec ne bloque rien."""
     url = (os.environ.get("PUSH_RELAY_URL") or os.environ.get("PUSH_DELAY_URL") or "").strip()
     secret = (os.environ.get("PUSH_RELAY_SECRET") or os.environ.get("PUSH_DELAY_SECRET") or "").strip()
@@ -527,17 +545,24 @@ def notifier_appli_prepa(numero):
         url = "https://" + url
     if urllib.parse.urlsplit(url).path in ("", "/"):
         url = url.rstrip("/") + "/notify"
+    corps = {"numero": str(numero)}
+    if bon:
+        corps["bon"] = bon
     req = urllib.request.Request(
-        url, data=json.dumps({"numero": str(numero)}).encode(), method="POST",
+        url, data=json.dumps(corps).encode(), method="POST",
         headers={"Authorization": f"Bearer {secret}", "Content-Type": "application/json",
                  "User-Agent": "enbmobile-auto-prepa"})
     try:
         with urllib.request.urlopen(req, timeout=5) as rep:
-            print(f"    Appli de prepa notifiee (HTTP {rep.status})")
+            avec_bon = bool(bon) and rep.read(16).startswith(b"OK bon")
+            print(f"    Appli de prepa notifiee (HTTP {rep.status}"
+                  f"{', bon joint' if avec_bon else ''})")
+            return avec_bon
     except urllib.error.HTTPError as e:
         print(f"    Notification appli de prepa refusee (HTTP {e.code})")
     except Exception as e:
         print(f"    Notification appli de prepa impossible ({type(e).__name__})")
+    return False
 
 
 def upload_bon(drive_svc, local_path, folder_id=None):
@@ -2899,9 +2924,18 @@ def _traiter_commande_pdf(drive_svc, gmail_svc, sheets_svc, pdf, dossier_jj_mm, 
     # Seul bon_prepa_ va dans le dossier des bons : bon_anticipation_ n'y sert
     # plus (il est archive sous GITHUB/Anticipation et assemble plus bas).
     bons_deposes = []
+    # PUSH_BON=1 (une fois l'appli capable de lire le bon dans le message) :
+    # le bon part dans le push AVANT le depot Drive, qui ne retarde plus
+    # l'affichage. Trop gros pour un message : push apres le depot, comme avant.
+    bon_dans_push = False
+    if os.environ.get("PUSH_BON") == "1":
+        bon = bon_pour_push(bon_prepa_path)
+        if bon:
+            bon_dans_push = notifier_appli_prepa(order_num, bon)
     if upload_bon(drive_svc, bon_prepa_path):
         bons_deposes.append(bon_prepa_path)
-        notifier_appli_prepa(order_num)
+        if not bon_dans_push:
+            notifier_appli_prepa(order_num)
     else:
         # Bon genere correctement mais jamais depose dans le dossier que
         # lit l'appli de prepa : pour elle, la commande n'existe pas.

@@ -15,6 +15,9 @@ name: Deployer tableau de bord Cloudflare
 #
 # Le worker « gmailpush » (cloudflare/gmail-push-worker) est déployé par le job
 # du même nom : il lance aut_prep à chaque email reçu (voir son README).
+# Le worker « notif » (cloudflare/notif-worker) relaie le push vers l'appli de
+# préparation ; ses secrets (RELAY_SECRET, FIREBASE_SERVICE_ACCOUNT_JSON) sont
+# déjà en place sur Cloudflare et conservés d'un déploiement à l'autre.
 
 on:
   push:
@@ -23,6 +26,7 @@ on:
       - 'cloudflare/dashboard-worker/**'
       - 'cloudflare/dashboard2-worker/**'
       - 'cloudflare/gmail-push-worker/**'
+      - 'cloudflare/notif-worker/**'
       - '.github/workflows/deploy_tableau_de_bord.yml'
   workflow_dispatch:
 
@@ -116,3 +120,34 @@ jobs:
           if [ -n "$RELAIS_TOKEN" ]; then
             printf '%s' "$RELAIS_TOKEN" | npx --yes $WRANGLER secret put RELAIS_TOKEN
           fi
+
+  notif:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Déployer le worker notif
+        env:
+          CLOUDFLARE_API_TOKEN:  ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        working-directory: cloudflare/notif-worker
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Secrets CLOUDFLARE_API_TOKEN et/ou CLOUDFLARE_ACCOUNT_ID absents du dépôt."
+            exit 1
+          fi
+          WRANGLER=wrangler@3.114.0
+          # Espace KV PUSH_TOKENS retrouvé par son nom (pas d'identifiant dans
+          # le dépôt public).
+          KV_ID=$(npx --yes $WRANGLER kv namespace list | python3 -c '
+          import json, sys
+          print(next((n["id"] for n in json.load(sys.stdin) if n["title"] == "PUSH_TOKENS"), ""))')
+          if [ -z "$KV_ID" ]; then
+            echo "::error::Espace KV PUSH_TOKENS introuvable : déploiement annulé."
+            exit 1
+          fi
+          echo "::add-mask::$KV_ID"
+          printf '\n[[kv_namespaces]]\nbinding = "PUSH_TOKENS"\nid = "%s"\n' "$KV_ID" >> wrangler.toml
+          npx --yes $WRANGLER deploy

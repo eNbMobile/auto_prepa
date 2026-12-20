@@ -57,3 +57,33 @@ def test_echec_sans_exception(monkeypatch):
         raise OSError("réseau")
     monkeypatch.setattr(ap.urllib.request, "urlopen", panne)
     ap.notifier_appli_prepa("123")
+
+
+def test_bon_compresse_pour_le_push(tmp_path):
+    import base64
+    import zlib
+    chemin = tmp_path / "bon_prepa_1.txt"
+    contenu = ("3256225454952;THON NATUREL 140G;2\r\n" * 150).encode()
+    chemin.write_bytes(contenu)
+    b64 = ap.bon_pour_push(str(chemin))
+    assert zlib.decompress(base64.b64decode(b64)) == contenu
+    # incompressible et trop gros : pas de bon dans le push
+    import os
+    chemin.write_bytes(os.urandom(4000))
+    assert ap.bon_pour_push(str(chemin)) is None
+
+
+def test_bon_joint_au_push(monkeypatch):
+    monkeypatch.setenv("PUSH_RELAY_URL", "notif.exemple.workers.dev")
+    monkeypatch.setenv("PUSH_RELAY_SECRET", "s3cret")
+
+    class RepBon(_Rep):
+        def read(self, n=-1):
+            return b"OK bon"
+    appels = []
+    monkeypatch.setattr(ap.urllib.request, "urlopen",
+                        lambda req, timeout=None: appels.append(req) or RepBon())
+    assert ap.notifier_appli_prepa("123", "eJzLSM3JyQcABiwCFQ==") is True
+    assert json.loads(appels[0].data) == {"numero": "123", "bon": "eJzLSM3JyQcABiwCFQ=="}
+    # sans bon : comportement d'avant, rien a lire dans la reponse
+    assert ap.notifier_appli_prepa("123") is False
