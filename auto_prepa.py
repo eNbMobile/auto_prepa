@@ -13,6 +13,8 @@ import tempfile
 import time
 import fcntl
 import hashlib
+import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -635,6 +637,32 @@ def download_pdf(drive_svc, file_id, dest_path):
         _, done = dl.next_chunk()
     with open(dest_path, "wb") as f:
         f.write(buf.getvalue())
+
+
+def notifier_appli_prepa(numero):
+    """Push immediat vers l'appli de preparation (worker Cloudflare « notif »,
+    Firebase) des que bon_prepa_NUMERO.txt est sur Drive : elle le recupere
+    sans attendre sa synchronisation periodique, qui reste le filet de secours.
+    Facultatif (PUSH_RELAY_URL + PUSH_RELAY_SECRET) ; un echec ne bloque rien."""
+    url = (os.environ.get("PUSH_RELAY_URL") or os.environ.get("PUSH_DELAY_URL") or "").strip()
+    secret = (os.environ.get("PUSH_RELAY_SECRET") or os.environ.get("PUSH_DELAY_SECRET") or "").strip()
+    if not url or not secret:
+        return
+    if "://" not in url:
+        url = "https://" + url
+    if urllib.parse.urlsplit(url).path in ("", "/"):
+        url = url.rstrip("/") + "/notify"
+    req = urllib.request.Request(
+        url, data=json.dumps({"numero": str(numero)}).encode(), method="POST",
+        headers={"Authorization": f"Bearer {secret}", "Content-Type": "application/json",
+                 "User-Agent": "enbmobile-auto-prepa"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as rep:
+            print(f"    Appli de prepa notifiee (HTTP {rep.status})")
+    except urllib.error.HTTPError as e:
+        print(f"    Notification appli de prepa refusee (HTTP {e.code})")
+    except Exception as e:
+        print(f"    Notification appli de prepa impossible ({type(e).__name__})")
 
 
 def upload_bon(drive_svc, local_path, folder_id=None):
@@ -2894,6 +2922,8 @@ def _traiter_commande_pdf(drive_svc, gmail_svc, sheets_svc, pdf, dossier_jj_mm, 
         if os.path.exists(fpath):
             if upload_bon(drive_svc, fpath):
                 bons_deposes.append(fpath)
+                if fpath == bon_prepa_path:
+                    notifier_appli_prepa(order_num)
             elif fpath == bon_prepa_path:
                 # Bon genere correctement mais jamais depose dans le dossier que
                 # lit l'appli de prepa : pour elle, la commande n'existe pas.

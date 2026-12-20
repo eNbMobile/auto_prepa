@@ -366,6 +366,8 @@ jobs:
           DRIVE_CONFIG_FOLDER_ID: ${{ secrets.DRIVE_CONFIG_FOLDER_ID }}
           GH_PAT:                 ${{ secrets.GH_PAT }}
           GITHUB_TOKEN:           ${{ github.token }}
+          PUSH_RELAY_URL:         ${{ secrets.PUSH_RELAY_URL }}
+          PUSH_RELAY_SECRET:      ${{ secrets.PUSH_RELAY_SECRET }}
           WORK_DIR: "v 4.0.0"
           # Moteur de génération : portage Python (prepa_drive_degrade.py) par
           # défaut depuis le 14/10/2026 (identique au C sur toutes les commandes

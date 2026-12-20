@@ -27,3 +27,4 @@ gmail_filters_local.json
 # Manquants : la source contient des noms de clients/préparateurs
 substitutions_shortages_list_*
 manquants_*.pdf
+.env
