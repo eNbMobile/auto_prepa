@@ -2917,23 +2917,22 @@ def _traiter_commande_pdf(drive_svc, gmail_svc, sheets_svc, pdf, dossier_jj_mm, 
     if os.path.exists(anticipation_src):
         os.replace(anticipation_src, anticipation_dst)
 
+    # Seul bon_prepa_ va dans le dossier des bons : bon_anticipation_ n'y sert
+    # plus (il est archive sous GITHUB/Anticipation et assemble plus bas).
     bons_deposes = []
-    for fpath in (bon_prepa_path, anticipation_dst):
-        if os.path.exists(fpath):
-            if upload_bon(drive_svc, fpath):
-                bons_deposes.append(fpath)
-                if fpath == bon_prepa_path:
-                    notifier_appli_prepa(order_num)
-            elif fpath == bon_prepa_path:
-                # Bon genere correctement mais jamais depose dans le dossier que
-                # lit l'appli de prepa : pour elle, la commande n'existe pas.
-                _envoyer_email_bon_absent(
-                    gmail_svc, order_num,
-                    "depot du bon sur Drive echoue",
-                    f"{nom_bon_prepa} a bien ete genere mais son upload dans le dossier "
-                    f"des bons a echoue.")
-            if fpath == bon_prepa_path and DRIVE_PC_BONS_FOLDER_ID:
-                upload_bon(drive_svc, fpath, DRIVE_PC_BONS_FOLDER_ID)
+    if upload_bon(drive_svc, bon_prepa_path):
+        bons_deposes.append(bon_prepa_path)
+        notifier_appli_prepa(order_num)
+    else:
+        # Bon genere correctement mais jamais depose dans le dossier que
+        # lit l'appli de prepa : pour elle, la commande n'existe pas.
+        _envoyer_email_bon_absent(
+            gmail_svc, order_num,
+            "depot du bon sur Drive echoue",
+            f"{nom_bon_prepa} a bien ete genere mais son upload dans le dossier "
+            f"des bons a echoue.")
+    if DRIVE_PC_BONS_FOLDER_ID:
+        upload_bon(drive_svc, bon_prepa_path, DRIVE_PC_BONS_FOLDER_ID)
 
     moteur_ombre.executer(drive_svc, _get_or_create_subfolder, order_num,
                           ombre, ombre_c, r.stdout, duree_moteur)
@@ -3072,7 +3071,7 @@ def _traiter_commande_pdf(drive_svc, gmail_svc, sheets_svc, pdf, dossier_jj_mm, 
 
     # Bons deja deposes juste apres la generation : copies locales retirees
     # (celles dont le depot a echoue restent, comme avant).
-    for fpath in bons_deposes:
+    for fpath in bons_deposes + [anticipation_dst]:
         if os.path.exists(fpath):
             os.remove(fpath)
 
