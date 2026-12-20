@@ -175,8 +175,19 @@ export default {
       try {
         await sendFcmData(serviceAccount, deviceToken, data);
       } catch (err) {
-        console.log(`notify: échec envoi FCM : ${err.message}`);
-        return new Response(`Echec envoi FCM : ${err.message}`, { status: 502 });
+        if (!data.bon) {
+          console.log(`notify: échec envoi FCM : ${err.message}`);
+          return new Response(`Echec envoi FCM : ${err.message}`, { status: 502 });
+        }
+        // Refus avec le bon (taille ?) : renvoi sans, l'appli ira sur Drive.
+        console.log(`notify: échec avec le bon, renvoi sans : ${err.message}`);
+        delete data.bon;
+        try {
+          await sendFcmData(serviceAccount, deviceToken, data);
+        } catch (err2) {
+          console.log(`notify: échec envoi FCM : ${err2.message}`);
+          return new Response(`Echec envoi FCM : ${err2.message}`, { status: 502 });
+        }
       }
       // « bon » dans la réponse : aut_prep sait si l'appli a reçu le bon dans
       // le message ou doit aller le chercher sur Drive.
