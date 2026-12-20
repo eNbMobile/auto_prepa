@@ -57,6 +57,8 @@ def _prechauffage(monkeypatch, entree):
     monkeypatch.setattr(ap, "_EMPREINTES_MEMO", (object(), {"a.csv": "1"}))
     monkeypatch.setattr(ap, "_TABLES_MOTEUR", None)
     monkeypatch.setattr(ap.sys, "stdin", io.StringIO(entree))
+    monkeypatch.setattr(ap, "build", lambda *a, **k: object())
+    monkeypatch.setattr(ap, "commandes_annulees", lambda d: set())
 
 
 def test_prechauffage_attend_le_signal(monkeypatch, capsys):
@@ -101,3 +103,39 @@ def test_config_modifiee_depuis_le_prechauffage(monkeypatch):
         return d
     recharges = _verification(monkeypatch, modifiee)
     assert len(recharges) == 3 and ap._TABLES_MOTEUR is None
+
+
+def test_registre_annulations_retenu(monkeypatch):
+    appels = []
+    monkeypatch.setattr(ap, "_ID_REGISTRE_ANNULATIONS", None)
+    monkeypatch.setattr(ap, "_dossier_annulations", lambda d, creer=False: appels.append("dossier") or "dos")
+
+    class Drive:
+        def files(self):
+            return self
+
+        def list(self, **k):
+            appels.append("list")
+            return self
+
+        def execute(self):
+            return {"files": [{"id": "reg"}]}
+
+    contenus = {"reg": "123;2026-12-20\n"}
+
+    def telecharger(d, fid):
+        appels.append(("get", fid))
+        if fid not in contenus:
+            raise IOError("404")
+        return contenus[fid]
+    monkeypatch.setattr(ap, "_telecharger_texte", telecharger)
+    assert ap._lire_registre_annulations(Drive()) == ({"123": "2026-12-20"}, "reg")
+    assert appels == ["dossier", "list", ("get", "reg")]
+    appels.clear()
+    assert ap._lire_registre_annulations(Drive())[1] == "reg"
+    assert appels == [("get", "reg")]
+    # registre disparu : recherche complete
+    appels.clear()
+    del contenus["reg"]
+    assert ap._lire_registre_annulations(Drive()) == ({}, None)
+    assert appels[:3] == [("get", "reg"), "dossier", "list"]
