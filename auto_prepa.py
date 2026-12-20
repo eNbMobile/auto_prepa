@@ -1220,17 +1220,13 @@ def _uploader_annulation_drive(drive_svc, numero):
 # deposes dans le dossier du jour : ces marqueurs supposent qu'on connaisse la
 # DATE DE LIVRAISON de la commande annulee, lue dans le sujet de son email de
 # confirmation d'origine (_infos_email_original). Or cet email n'est pas
-# toujours deja traite quand l'annulation arrive : un client qui modifie sa
-# commande dans la foulee genere le mail de modification AVANT que
-# telecharger_bons_email n'ait traite la confirmation initiale — et
-# traiter_modifications_clients tourne avant telecharger_bons_email dans
-# main(). Dans ce cas l'ancienne version n'a aucun marqueur possible, puis
-# elle est traitee normalement quelques lignes plus bas : son bon
-# d'anticipation est genere et assemble APRES son annulation, ce qui la fait
-# apparaitre en double (ancien + nouveau numero) dans l'anticipation du jour.
-# Le registre, lui, ne depend d'aucune date : il est consulte avant tout
-# traitement de commande (main) et a chaque etape de l'anticipation
-# (assemblage, retrait, envoi), quel que soit l'ordre d'arrivee des emails.
+# toujours deja traite quand l'annulation arrive (historiquement, runs
+# GitHub espaces de plusieurs minutes). Le registre, lui, ne depend d'aucune
+# date : il est consulte a chaque etape de l'anticipation (assemblage,
+# retrait, envoi), quel que soit l'ordre d'arrivee des emails. Il n'est plus
+# relu a la reception d'une commande : les mails de modification/annulation
+# sont traites APRES les nouvelles commandes du run, donc une commande
+# annulee a toujours ete traitee avant, et son numero ne revient jamais.
 _RETENTION_ANNULATIONS_JOURS = 60
 _FICHIER_ANNULATIONS = "commandes_annulees.txt"
 
@@ -1348,16 +1344,11 @@ def _ecrire_registre_annulations(drive_svc, registre, file_id):
             os.remove(chemin)
 
 
-# Commandes annulees/remplacees par un mail traite pendant ce run.
-_ANNULEES_CE_RUN = set()
-
-
 def enregistrer_commande_annulee(drive_svc, numero):
     """Inscrit definitivement (fenetre de retention) la commande annulee ou
     remplacee dans le registre Drive, pour qu'elle ne soit plus jamais
     traitee ni anticipee, meme si son email de confirmation n'a pas encore
     ete traite au moment de l'annulation."""
-    _ANNULEES_CE_RUN.add(numero)
     try:
         registre, file_id = _lire_registre_annulations(drive_svc, creer=True)
         if numero in registre:
@@ -1392,31 +1383,6 @@ def commandes_annulees(drive_svc):
     registre, _ = _lire_registre_annulations(drive_svc)
     limite = (datetime.now(_TZ).date() - timedelta(days=_RETENTION_ANNULATIONS_JOURS)).isoformat()
     return {num for num, jour in registre.items() if not jour or jour >= limite}
-
-
-def _ecarter_commandes_annulees(drive_svc, nouveaux, annulees=None):
-    """Retire des commandes a traiter celles annulees/remplacees dans ce meme
-    run (email de confirmation et mail d'annulation recus ensemble). Le
-    registre Drive n'est plus relu ici : une commande annulee a forcement
-    deja ete traitee lors d'un run precedent (les runs suivent chaque email
-    en quelques secondes), son numero ne revient jamais."""
-    if not nouveaux:
-        return nouveaux
-    if annulees is None:
-        annulees = _ANNULEES_CE_RUN
-    if not annulees:
-        return nouveaux
-    retenus = {}
-    for pdf, infos in nouveaux.items():
-        numero = pdf.removeprefix("BonDeCommande_").removesuffix(".pdf")
-        if numero in annulees:
-            print(f"  Commande {numero} annulee/remplacee : traitement ignore.")
-            cache_path = os.path.join(CACHE_DIR, pdf)
-            if os.path.exists(cache_path):
-                os.remove(cache_path)
-            continue
-        retenus[pdf] = infos
-    return retenus
 
 
 def _dossier_jour_anticipation_du_numero(drive_svc, numero):
@@ -2132,10 +2098,9 @@ def _alerter_si_commande_anticipee_annulee(drive_svc, gmail_svc, num_ancien, dos
     # Commande remplacee : l'equipe a besoin de savoir, produit par produit, ce
     # qui est a remettre en rayon et ce qui est a sortir en plus. Encore
     # faut-il connaitre l'anticipation de la commande de remplacement : elle
-    # n'existe que si celle-ci a deja ete traitee — or traiter_modifications_clients
-    # tourne AVANT telecharger_bons_email dans main(), donc le plus souvent la
-    # nouvelle commande n'est traitee que quelques lignes (ou quelques runs)
-    # plus tard. Dans ce cas l'alerte est mise en attente et partira
+    # n'existe que si celle-ci a deja ete traitee (traiter_modifications_clients
+    # passe apres les nouvelles commandes du run, mais son email peut arriver
+    # plus tard). Dans ce cas l'alerte est mise en attente et partira
     # completee, depuis traiter_commande_pdf.
     contenu_ancien = (_anticipation_commande(drive_svc, num_ancien, contenu_ancien)
                       or _anticipation_envoyee_commande(
@@ -3238,36 +3203,29 @@ def _main(creds=None):
     # chaque run.
     shopopop_token, shopopop_drive_id, shopopop_connecte = None, None, False
 
-    # Les mails de modification/annulation sont cherches pendant que Gmail
-    # fournit les nouvelles commandes. Config : un aut_prep prechauffe garde
-    # celle chargee a son demarrage (modifiee une fois par mois au plus) ; le
-    # suivant, demarre apres ce run, reprend la version de Drive.
+    # Seul le mail de commande est sur le chemin du bon. Config : un aut_prep
+    # prechauffe garde celle chargee a son demarrage (modifiee une fois par
+    # mois au plus) ; le suivant, demarre apres ce run, reprend la version de
+    # Drive. Les mails de modification/annulation ne concernent que des
+    # commandes deja traitees : ils passent apres les nouveaux bons (plus bas).
     # Les confirmations ne sont libellisees qu'une fois la config verifiee
-    # presente (plus bas).
+    # presente.
     a_marquer = []
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        modifications = pool.submit(
-            lambda: _lister_modifications(_service_parallele("gmail", "v1", gmail_svc)))
-        nouveaux = telecharger_bons_email(gmail_svc, CACHE_DIR, a_marquer)
-        if os.environ.get("PREPA_CHRONO"):
-            print("  chrono mail(s) de commande recupere(s)")
-        modifications = modifications.result()
-
-    if modifications:
-        shopopop_token, shopopop_drive_id, shopopop_connecte = traiter_modifications_clients(
-            drive_svc, gmail_svc, sheets_svc,
-            shopopop_token, shopopop_drive_id, shopopop_connecte,
-            messages=modifications)
+    nouveaux = telecharger_bons_email(gmail_svc, CACHE_DIR, a_marquer)
+    if os.environ.get("PREPA_CHRONO"):
+        print("  chrono mail(s) de commande recupere(s)")
 
     # Sans binaire ni config d'adressage, aucun bon ne peut etre genere. Les
     # emails de confirmation ne sont pas encore libellises : on ne les touche
     # pas, le run suivant les reprendra.
-    print("[jalon] modifications clients traitees")
     manquants = config_manquante()
     if manquants:
         print(f"ERREUR : {', '.join(manquants)} indisponible(s) apres "
               f"{CONFIG_TENTATIVES} essais : commandes laissees en attente "
               f"pour le run suivant.")
+        shopopop_token, shopopop_drive_id, shopopop_connecte = traiter_modifications_clients(
+            drive_svc, gmail_svc, sheets_svc,
+            shopopop_token, shopopop_drive_id, shopopop_connecte)
         _rattrapages_livraison(drive_svc, gmail_svc, sheets_svc,
                                shopopop_token, shopopop_drive_id, shopopop_connecte)
         sys.exit(1)
@@ -3280,6 +3238,10 @@ def _main(creds=None):
                 drive_svc, gmail_svc, sheets_svc, heure_cron,
                 shopopop_token, shopopop_drive_id, shopopop_connecte,
                 nouveaux=nouveaux)
+            shopopop_token, shopopop_drive_id, shopopop_connecte = traiter_modifications_clients(
+                drive_svc, gmail_svc, sheets_svc,
+                shopopop_token, shopopop_drive_id, shopopop_connecte)
+            print("[jalon] modifications clients traitees")
         finally:
             _rattrapages_livraison(drive_svc, gmail_svc, sheets_svc,
                                    shopopop_token, shopopop_drive_id, shopopop_connecte)
@@ -3315,7 +3277,6 @@ def _traiter_nouvelles_commandes(drive_svc, gmail_svc, sheets_svc, heure_cron,
     if nouveaux is None:
         nouveaux = telecharger_bons_email(gmail_svc, CACHE_DIR)
 
-    nouveaux = _ecarter_commandes_annulees(drive_svc, nouveaux)
     print("[jalon] emails examines")
 
     # Une alerte "anticipee et annulee" peut attendre une commande de

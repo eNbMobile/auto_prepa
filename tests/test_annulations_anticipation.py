@@ -213,34 +213,6 @@ class TestAssemblageIgnoreLesAnnulees(unittest.TestCase):
         self.assertNotIn("#CDE:54764266", self.contenu_final[0])
 
 
-class TestEcarterCommandesAnnulees(unittest.TestCase):
-    """Une commande annulee dans le meme run que son email de confirmation
-    ne doit plus etre preparee ni anticipee du tout."""
-
-    def setUp(self):
-        self._original = set(ap._ANNULEES_CE_RUN)
-        ap._ANNULEES_CE_RUN.add("54764266")
-        os.makedirs(ap.CACHE_DIR, exist_ok=True)
-        self.cache_pdf = os.path.join(ap.CACHE_DIR, "BonDeCommande_54764266.pdf")
-        with open(self.cache_pdf, "w", encoding="utf-8") as f:
-            f.write("factice")
-
-    def tearDown(self):
-        ap._ANNULEES_CE_RUN.clear()
-        ap._ANNULEES_CE_RUN.update(self._original)
-        if os.path.exists(self.cache_pdf):
-            os.remove(self.cache_pdf)
-
-    def test_la_commande_annulee_est_ecartee_du_traitement(self):
-        nouveaux = {
-            "BonDeCommande_54764266.pdf": ("10_09", "09_2026"),
-            "BonDeCommande_54764433.pdf": ("10_09", "09_2026"),
-        }
-        retenus = ap._ecarter_commandes_annulees(None, nouveaux)
-        self.assertEqual(list(retenus), ["BonDeCommande_54764433.pdf"])
-        self.assertFalse(os.path.exists(self.cache_pdf))
-
-
 class TestAlerteAnticipationAnnulee(unittest.TestCase):
     """L'alerte "Attention commande anticipee et annulee" ne doit partir que si
     l'anticipation contenant la commande a REELLEMENT ete envoyee par mail a
