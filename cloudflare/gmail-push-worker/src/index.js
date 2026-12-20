@@ -76,6 +76,10 @@ const URL_TELEPHONE = 'http://127.0.0.1:8787/lancer';
 // Le téléphone doit seulement accepter la demande (le traitement se fait ensuite
 // en tâche de fond) : au-delà de ce délai, on bascule sur GitHub.
 const DELAI_REPONSE_RELAIS_MS = 5000;
+// Tests en cours sur le téléphone : false = pas de bascule sur GitHub quand il
+// ne répond pas sous DELAI_REPONSE_RELAIS_MS (la demande est alors perdue ; le
+// garde-fou de 20 min reste actif). Remettre à true après les tests.
+const BASCULE_SI_TELEPHONE_MUET = false;
 
 async function lancer(env, fichier, inputs) {
   const reponse = await fetch(
@@ -121,6 +125,10 @@ async function declencher(env, inputs, battement) {
       console.log(`téléphone : HTTP ${reponse.status} → bascule sur GitHub`);
     } catch (err) {
       console.log(`téléphone injoignable (${err && err.name}) → bascule sur GitHub`);
+    }
+    if (!BASCULE_SI_TELEPHONE_MUET) {
+      console.log('bascule sur GitHub suspendue (tests) : demande non relancée');
+      return { ok: true, executant: 'telephone (muet, sans bascule)' };
     }
   } else if (env.TELEPHONE) {
     console.log('téléphone sans battement récent → GitHub');
