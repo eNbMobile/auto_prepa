@@ -1434,17 +1434,25 @@ class Moteur:
         for nom in ("bon_prepa.txt", "bon_anticipation.txt"):
             if os.path.exists(self.chemin(nom)):
                 os.remove(self.chemin(nom))
-        self.change_format_fichier()
-        self.test_bon_encaissement()
-        self.rewrite_bon_encaissement_02()
-        self.match_adresses()
-        self.match_position_2()
-        self.rangement_produits(0)
-        self.rangement_produits(1)
-        self.ajout_dlc()
+        etapes = []
+
+        def etape(f, *args):
+            t = time.perf_counter()
+            f(*args)
+            etapes.append((f.__name__ + ("".join(f"({x})" for x in args)),
+                           time.perf_counter() - t))
+
+        etape(self.change_format_fichier)
+        etape(self.test_bon_encaissement)
+        etape(self.rewrite_bon_encaissement_02)
+        etape(self.match_adresses)
+        etape(self.match_position_2)
+        etape(self.rangement_produits, 0)
+        etape(self.rangement_produits, 1)
+        etape(self.ajout_dlc)
         with open(self.chemin("bon_prepa.txt"), "wb") as fh:
             fh.write((self.bon_prepa or b"").replace(BOURRAGE_AMP, b""))
-        self.crea_anticipation()
+        etape(self.crea_anticipation)
         if self.bon_anticipation:
             with open(self.chemin("bon_anticipation.txt"), "wb") as fh:
                 fh.write(self.bon_anticipation.replace(BOURRAGE_AMP, b""))
@@ -1453,6 +1461,8 @@ class Moteur:
             # Repris par aut_prep dans son journal (mesure, sans donnee client).
             sys.stderr.write(f"chrono lecture des CSV {t_tables:.2f} s, "
                              f"traitement {time.perf_counter() - t0 - t_tables:.2f} s\n")
+            sys.stderr.write("chrono etapes " + ", ".join(
+                f"{nom} {d:.2f}" for nom, d in sorted(etapes, key=lambda e: -e[1])[:4]) + "\n")
 
 
 def charger_tables(dossier):
