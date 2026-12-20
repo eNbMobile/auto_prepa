@@ -13,8 +13,6 @@ import auto_prepa as ap
 def _lancer(nouveaux):
     ordre = []
     with mock.patch.object(ap, "telecharger_bons_email", lambda *a: dict(nouveaux)), \
-            mock.patch.object(ap, "telecharger_bons_traitement_manuel", lambda *a: ({}, {})), \
-            mock.patch.object(ap, "commandes_annulees", lambda d: set()), \
             mock.patch.object(ap, "_purger_alertes_anticipation_en_attente",
                               lambda d, g, nums=(): ordre.append(("purge", sorted(nums)))), \
             mock.patch.object(ap, "traiter_commande_pdf",
@@ -34,17 +32,19 @@ def test_purge_sans_nouvelle_commande():
     assert _lancer({}) == [("purge", [])]
 
 
-def test_depots_manuels_et_annulations_lus_en_parallele_et_appliques():
+def test_registre_drive_non_relu_a_la_reception():
+    """Seules les annulations traitees dans ce run sont ecartees."""
     ordre = []
-    with mock.patch.object(ap, "telecharger_bons_email",
-                           lambda *a: {"BonDeCommande_1.pdf": ("21_12", "12_2026")}), \
-            mock.patch.object(ap, "telecharger_bons_traitement_manuel",
-                              lambda *a: ({"BonDeCommande_2.pdf": ("21_12", "12_2026")}, {})), \
-            mock.patch.object(ap, "commandes_annulees", lambda d: {"1"}), \
+    with mock.patch.object(ap, "commandes_annulees",
+                           lambda d: (_ for _ in ()).throw(AssertionError("registre lu"))), \
+            mock.patch.object(ap, "_ANNULEES_CE_RUN", {"1"}), \
             mock.patch.object(ap, "_purger_alertes_anticipation_en_attente", lambda *a: None), \
             mock.patch.object(ap, "traiter_commande_pdf",
                               lambda d, g, s, pdf, *a: ordre.append(pdf)
                               or ("processed", None, None, False)), \
             mock.patch.object(ap, "BDC_DIR", "/tmp/bdc_test_ordre"):
-        ap._traiter_nouvelles_commandes(None, None, None, "10h00", None, None, False)
+        ap._traiter_nouvelles_commandes(
+            None, None, None, "10h00", None, None, False,
+            nouveaux={"BonDeCommande_1.pdf": ("21_12", "12_2026"),
+                      "BonDeCommande_2.pdf": ("21_12", "12_2026")})
     assert ordre == ["BonDeCommande_2.pdf"]

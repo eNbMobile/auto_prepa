@@ -46,8 +46,8 @@ Email reçu dans Gmail
   n'arrivait derrière pour forcer une réévaluation ; vécu le 30/10/2026).
 - **Filet de sécurité (désactivé depuis le 14/10/2026)** : le worker peut relancer
   `aut_prep` toutes les 10 minutes (cron Cloudflare, `source=filet`) en ajoutant
-  `"*/10 * * * *"` aux crons de `wrangler.toml`. Sans lui, les bons déposés à la
-  main dans « Traitement manuel », les km Shopopop à retenter et les alertes
+  `"*/10 * * * *"` aux crons de `wrangler.toml`. Sans lui, les km Shopopop à
+  retenter et les alertes
   d'anticipation en attente ne sont repris qu'au prochain email reçu (ou par un
   lancement manuel de aut_prep). Ce filet, lui, passe directement par
   `workflow_dispatch` sans passer par le Debounce.

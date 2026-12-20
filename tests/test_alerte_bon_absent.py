@@ -99,7 +99,7 @@ class TestEnvoiAlerteBonAbsent(unittest.TestCase):
         self.assertIn("plantage du binaire de generation (code -11)", corps)
         self.assertIn("Segmentation fault", corps)
         # La marche a suivre pour rattraper la commande doit figurer dans le mail.
-        self.assertIn(ap.DOSSIER_TRAITEMENT_MANUEL, corps)
+        self.assertIn("retirant son libelle", corps)
         self.assertIn("BonDeCommande_54985295.pdf", corps)
 
     def test_une_seule_alerte_par_commande(self):

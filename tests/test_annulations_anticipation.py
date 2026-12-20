@@ -214,19 +214,20 @@ class TestAssemblageIgnoreLesAnnulees(unittest.TestCase):
 
 
 class TestEcarterCommandesAnnulees(unittest.TestCase):
-    """Une commande annulee avant que son email de confirmation n'ait ete
-    traite ne doit plus etre preparee ni anticipee du tout."""
+    """Une commande annulee dans le meme run que son email de confirmation
+    ne doit plus etre preparee ni anticipee du tout."""
 
     def setUp(self):
-        self._original = ap.commandes_annulees
-        ap.commandes_annulees = lambda drive_svc: {"54764266"}
+        self._original = set(ap._ANNULEES_CE_RUN)
+        ap._ANNULEES_CE_RUN.add("54764266")
         os.makedirs(ap.CACHE_DIR, exist_ok=True)
         self.cache_pdf = os.path.join(ap.CACHE_DIR, "BonDeCommande_54764266.pdf")
         with open(self.cache_pdf, "w", encoding="utf-8") as f:
             f.write("factice")
 
     def tearDown(self):
-        ap.commandes_annulees = self._original
+        ap._ANNULEES_CE_RUN.clear()
+        ap._ANNULEES_CE_RUN.update(self._original)
         if os.path.exists(self.cache_pdf):
             os.remove(self.cache_pdf)
 
