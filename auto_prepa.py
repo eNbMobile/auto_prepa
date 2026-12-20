@@ -13,6 +13,7 @@ import tempfile
 import time
 import fcntl
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -1449,7 +1450,7 @@ def commandes_annulees(drive_svc):
     return {num for num, jour in registre.items() if not jour or jour >= limite}
 
 
-def _ecarter_commandes_annulees(drive_svc, nouveaux):
+def _ecarter_commandes_annulees(drive_svc, nouveaux, annulees=None):
     """Retire des commandes a traiter celles deja annulees/remplacees (leur
     email de confirmation etait encore non traite quand l'annulation est
     arrivee). Sans ce filtre, la commande annulee serait preparee et anticipee
@@ -1457,7 +1458,8 @@ def _ecarter_commandes_annulees(drive_svc, nouveaux):
     l'anticipation apres une modification de commande."""
     if not nouveaux:
         return nouveaux
-    annulees = commandes_annulees(drive_svc)
+    if annulees is None:
+        annulees = commandes_annulees(drive_svc)
     if not annulees:
         return nouveaux
     retenus = {}
@@ -2884,6 +2886,9 @@ def _traiter_commande_pdf(drive_svc, gmail_svc, sheets_svc, pdf, dossier_jj_mm, 
             f"bon_prepa.txt.\nsortie : {r.stdout[:300]}")
         return "processed", shopopop_token, shopopop_drive_id, shopopop_connecte
     print(f" OK ({duree_moteur:.2f} s)")
+    for _ligne in (r.stderr or "").splitlines():
+        if _ligne.startswith("chrono "):
+            print(f"    {_ligne}")
 
     # Fruits/legumes nouveaux (sans nomenclature) : zone R/S tout de suite,
     # par ajout a la copie locale de gencod_nomenclatures.csv puis
@@ -3215,7 +3220,8 @@ def _main():
     # bufferisee, PYTHONUNBUFFERED dans le workflow) ; ils montrent ou part
     # le temps entre le demarrage et le depot du bon.
     print("[jalon] demarrage auto_prepa")
-    creds = get_credentials()
+    global _CREDS
+    creds = _CREDS = get_credentials()
     drive_svc = build("drive", "v3", credentials=creds)
     gmail_svc = build("gmail", "v1", credentials=creds)
     sheets_svc = build("sheets", "v4", credentials=creds)
@@ -3261,19 +3267,44 @@ def _main():
                                shopopop_token, shopopop_drive_id, shopopop_connecte)
 
 
+# Identifiants Google du run, pour ouvrir un second service Drive dans un
+# thread (un service googleapiclient ne doit pas servir a deux threads).
+_CREDS = None
+
+
+def _verifications_drive_rares(drive_svc):
+    """Depots manuels et registre des annulations, lus pendant que Gmail
+    recupere les nouvelles commandes (≈ 2 s de Drive retires du chemin du
+    bon). Retourne ((nouveaux_manuels, depots_manuels), annulees)."""
+    svc = (build("drive", "v3", credentials=_CREDS, cache_discovery=False)
+           if _CREDS is not None else drive_svc)
+    try:
+        manuels = telecharger_bons_traitement_manuel(svc, CACHE_DIR)
+    except Exception as e:  # noqa: BLE001
+        print(f"  Depots manuels non examines ({type(e).__name__})")
+        manuels = ({}, {})
+    try:
+        annulees = commandes_annulees(svc)
+    except Exception as e:  # noqa: BLE001
+        print(f"  Registre des annulations illisible ({type(e).__name__})")
+        annulees = set()
+    return manuels, annulees
+
+
 def _traiter_nouvelles_commandes(drive_svc, gmail_svc, sheets_svc, heure_cron,
                                  shopopop_token, shopopop_drive_id, shopopop_connecte):
     """Recupere et traite les nouvelles commandes (emails et depots manuels).
     Retourne (shopopop_token, shopopop_drive_id, shopopop_connecte)."""
-    nouveaux = telecharger_bons_email(gmail_svc, CACHE_DIR)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        verifs = pool.submit(_verifications_drive_rares, drive_svc)
+        nouveaux = telecharger_bons_email(gmail_svc, CACHE_DIR)
+        (nouveaux_manuels, depots_manuels), annulees = verifs.result()
 
     # Bons deposes a la main sur Drive (commande sans email de confirmation) :
     # meme traitement que ceux recus par email, a partir d'ici.
-    nouveaux_manuels, depots_manuels = telecharger_bons_traitement_manuel(
-        drive_svc, CACHE_DIR)
     nouveaux.update(nouveaux_manuels)
 
-    nouveaux = _ecarter_commandes_annulees(drive_svc, nouveaux)
+    nouveaux = _ecarter_commandes_annulees(drive_svc, nouveaux, annulees)
     print("[jalon] emails, depots manuels et annulations examines")
 
     # Un bon depose pour une commande entre-temps annulee/remplacee n'a plus
