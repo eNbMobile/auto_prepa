@@ -172,7 +172,7 @@ def main():
         sys.exit(1)
 
     file_id, name = _localiser_fichier(drive_svc, fichier_ou_id)
-    print(f"Export utilisé : {name} (id {file_id})")
+    print(f"Export utilisé : {name}")
 
     with tempfile.TemporaryDirectory() as tmp:
         chemin = os.path.join(tmp, name)
