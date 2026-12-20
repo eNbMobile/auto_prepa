@@ -88,7 +88,10 @@ class TestStockMobUDrive(unittest.TestCase):
         self.assertEqual(drive.maj, [("stock.xlsx", {"trashed": True}, False)])
         self.assertEqual(drive.crees, ["stock.xlsx"])
 
-    def test_classeurs_exclus(self):
+    def test_tous_les_produits_conserves(self):
+        # Aucune sélection par classeur ici (contrairement au contrôle de
+        # stocks) : stock.xlsx MobUDrive doit contenir tous les produits de
+        # l'export, classeur exclu ou absent compris.
         src = _export(os.path.join(self.tmp, "src.xlsx"), [
             ["3000000000001", "A", 1, "DRIVE EPICERIE"],
             ["3000000000002", "B", 2, "**DRIVE DÉLOTAGE**"],
@@ -99,8 +102,11 @@ class TestStockMobUDrive(unittest.TestCase):
             ["3000000000007", "G", 7, "DRIVE DPH"],
         ])
         sortie = sm.ecrire_stock(src, os.path.join(self.tmp, "out.xlsx"))
-        stock, _, _ = sm.cs.lire_stock(sortie)
-        self.assertEqual(stock, {"3000000000001": 1.0, "3000000000007": 7.0})
+        stock, _, _ = sm.cs.lire_stock(sortie, classeur_requis=False)
+        self.assertEqual(stock, {"3000000000001": 1.0, "3000000000002": 2.0,
+                                 "3000000000003": 3.0, "3000000000004": 4.0,
+                                 "3000000000005": 5.0, "3000000000006": 6.0,
+                                 "3000000000007": 7.0})
 
     def test_stock_soir(self):
         matin = os.path.join(self.tmp, "matin.xlsx")

@@ -1951,6 +1951,14 @@ def main():
             print("\nGénération PDF articles à déloter …")
             nom_pdf_a_deloter = generer_pdf_a_deloter(a_deloter, date_courante, vms_map)
 
+    # VMS (moyenne des 3 dernières semaines de ventes cumulées) de tous les
+    # produits de l'export du jour, déposée dans vms.xlsx (MobUDrive_Bons)
+    # à chaque lancement — pas seulement pour les produits LGV du samedi.
+    print("\nCalcul VMS (tous les produits de l'export) pour vms.xlsx MobUDrive …")
+    gencods_export = sorted(stock_j)
+    vms_export = calculer_vms(gencods_export, date_courante, nb_semaines=3)
+    publier_vms_mobudrive(gencods_export, vms_export)
+
     # LGV à commander : tous les produits du classeur DRIVE LGV (pas
     # seulement ceux sous SEUIL_STOCK_BAS) dont le Stock UC est inférieur à
     # 2× leur VMS (moyenne des 3 dernières semaines de ventes cumulées), ou
@@ -1975,8 +1983,7 @@ def main():
                               + timedelta(weeks=1))
             semaine_suivante = lundi_prochain.isocalendar()[1]
             semaines_promo = (semaine_courante, semaine_suivante)
-            vms_lgv = calculer_vms(gencods_lgv, date_courante, nb_semaines=3)
-            publier_vms_mobudrive(gencods_lgv, vms_lgv)
+            vms_lgv = {g: vms_export.get(g, 0.0) for g in gencods_lgv}
             print("\nLecture des promos …")
             promos = charger_gencods_promo(semaines_promo)
             a_commander_lgv = []
