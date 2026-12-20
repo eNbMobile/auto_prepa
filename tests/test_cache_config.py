@@ -52,6 +52,7 @@ class TestCacheConfig(unittest.TestCase):
                 fh.write(svc.contenus[file_id])
 
         for p in (mock.patch.object(ap, "WORK_DIR", self.work),
+                  mock.patch.object(ap, "_EMPREINTES_MEMO", (None, None)),
                   mock.patch.object(ap, "download_pdf", faux_download),
                   mock.patch.dict(os.environ, {"CONFIG_CACHE_DIR": self.cache,
                                                "GITHUB_OUTPUT": self.sortie})):
@@ -84,11 +85,44 @@ class TestCacheConfig(unittest.TestCase):
         os.remove(self.sortie)
         self.telecharges.clear()
         self.drive.contenus["chemin_prepa_ramasse.csv"] = b"v2 nouveau chemin"
+        ap._EMPREINTES_MEMO = (None, None)  # nouveau run : la liste Drive est relue
         ap.telecharger_config_drive(self.drive)
         self.assertEqual(self.telecharges, ["chemin_prepa_ramasse.csv"])
         self.assertTrue(self._config_maj())
         with open(os.path.join(self.work, "chemin_prepa_ramasse.csv"), "rb") as fh:
             self.assertEqual(fh.read(), b"v2 nouveau chemin")
+
+
+    def _lire(self, nom):
+        dl = []
+
+        class _Dl:
+            def __init__(dl_self, buf, req):
+                dl.append(req)
+                buf.write(self.drive.contenus[req])
+
+            def next_chunk(dl_self):
+                return None, True
+
+        self.drive.get_media = lambda fileId: fileId
+        with mock.patch.object(ap, "MediaIoBaseDownload", _Dl):
+            return ap._lire_config_drive(self.drive, nom), dl
+
+    def test_json_de_config_repris_du_cache_s_il_est_inchange(self):
+        self.drive.contenus["config.json"] = b'{"a": 1}'
+        contenu, dl = self._lire("config.json")
+        self.assertEqual((contenu, dl), (b'{"a": 1}', ["config.json"]))
+        ap._EMPREINTES_MEMO = (None, None)  # nouveau run
+        contenu, dl = self._lire("config.json")
+        self.assertEqual((contenu, dl), (b'{"a": 1}', []))
+
+    def test_json_de_config_modifie_sur_drive_est_relu(self):
+        self.drive.contenus["config.json"] = b'{"a": 1}'
+        self._lire("config.json")
+        self.drive.contenus["config.json"] = b'{"a": 2}'
+        ap._EMPREINTES_MEMO = (None, None)  # nouveau run
+        contenu, dl = self._lire("config.json")
+        self.assertEqual((contenu, dl), (b'{"a": 2}', ["config.json"]))
 
 
 if __name__ == "__main__":

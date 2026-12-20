@@ -7,7 +7,7 @@ Authorization: Bearer TELEPHONE_TOKEN, corps = paramètres du
 workflow_dispatch) avant de passer par GitHub. Ce service :
   - accepte la demande aussitôt (202) et la traite en tâche de fond, un run à
     la fois (comme le groupe de concurrence du workflow) ;
-  - lance auto_prepa.py exactement comme le workflow (bootstrap.py,
+  - lance auto_prepa.py comme le workflow (bootstrap.py,
     BOOTSTRAP_LOCAL=1, WORK_DIR neuf à chaque run, cache de config gardé) ;
   - signale la fin au worker (/termine + historyId Gmail), pour l'anti-doublon ;
   - en cas d'échec ou de dépassement de 15 min, relance le run sur GitHub
@@ -201,9 +201,6 @@ def executer_run(demande):
             log.write(f"source={demande.get('source', '?')} trace={demande.get('trace', '')}\n")
             log.write(f"   0.0s demande reçue par le téléphone "
                       f"{time.strftime('%H:%M:%S', time.gmtime(debut))}.{int(debut % 1 * 1000):03d} UTC\n")
-            mettre_a_jour_code()
-            log.write(f"{time.time() - debut:6.1f}s code à jour (git pull)\n")
-            log.flush()
             env = {
                 **os.environ,
                 "WORK_DIR": work_dir,
@@ -227,6 +224,9 @@ def executer_run(demande):
         signaler_fin()
     else:
         relancer_sur_github(f"échec sur le téléphone (code {code})")
+    # Après le run et non avant (≈ 0,6 s de gagnées sur chaque commande) :
+    # le run suivant part du code récupéré ici.
+    mettre_a_jour_code()
 
 
 def boucle_runs(file_runs, arret):

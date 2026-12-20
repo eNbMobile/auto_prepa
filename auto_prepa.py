@@ -729,18 +729,69 @@ def _md5_fichier(chemin):
     return h.hexdigest()
 
 
+# Liste du dossier de config lue une seule fois par run (meme service Drive) :
+# config.json, gmail_filters.json et la config d'adressage s'en servent tous.
+_EMPREINTES_MEMO = (None, None)
+
+
 def _empreintes_config_drive(drive_svc, noms):
-    """{nom: md5Checksum} des fichiers de config sur Drive, en une requete."""
-    try:
-        res = drive_svc.files().list(
-            q=f"'{DRIVE_CONFIG_FOLDER_ID}' in parents and trashed=false",
-            fields="files(name,md5Checksum)", pageSize=200,
-        ).execute()
-    except Exception as e:
-        print(f"  Empreintes de la config Drive indisponibles ({e}) : tout est retelecharge.")
-        return {}
-    return {f["name"]: f.get("md5Checksum") for f in res.get("files", [])
-            if f.get("name") in noms and f.get("md5Checksum")}
+    """{nom: md5Checksum} des fichiers de config sur Drive, en une requete
+    (partagee par tout le run)."""
+    global _EMPREINTES_MEMO
+    if _EMPREINTES_MEMO[0] is not drive_svc:
+        try:
+            res = drive_svc.files().list(
+                q=f"'{DRIVE_CONFIG_FOLDER_ID}' in parents and trashed=false",
+                fields="files(name,md5Checksum)", pageSize=200,
+            ).execute()
+            _EMPREINTES_MEMO = (drive_svc, {f["name"]: f.get("md5Checksum")
+                                            for f in res.get("files", [])
+                                            if f.get("md5Checksum")})
+        except Exception as e:
+            print(f"  Empreintes de la config Drive indisponibles ({e}) : tout est retelecharge.")
+            return {}
+    return {n: m for n, m in _EMPREINTES_MEMO[1].items() if n in noms}
+
+
+def _signaler_cache_config_maj():
+    sortie = os.environ.get("GITHUB_OUTPUT")
+    if sortie:
+        with open(sortie, "a") as fh:
+            fh.write("config_maj=true\n")
+
+
+def _lire_config_drive(drive_svc, nom):
+    """Contenu (octets) d'un fichier du dossier de config Drive ; None s'il
+    est introuvable. Avec CONFIG_CACHE_DIR, la copie en cache est reprise
+    telle quelle si son empreinte md5 est celle du fichier sur Drive (une
+    seule requete Drive pour toute la config, cf. _empreintes_config_drive) ;
+    toute modification faite sur Drive est donc reprise au run suivant."""
+    cache = os.environ.get("CONFIG_CACHE_DIR", "").strip()
+    copie = os.path.join(cache, nom) if cache else ""
+    if copie:
+        os.makedirs(cache, exist_ok=True)
+        md5 = _empreintes_config_drive(drive_svc, [nom]).get(nom)
+        if md5 and os.path.exists(copie) and _md5_fichier(copie) == md5:
+            with open(copie, "rb") as fh:
+                return fh.read()
+    res = drive_svc.files().list(
+        q=f"name='{nom}' and '{DRIVE_CONFIG_FOLDER_ID}' in parents and trashed=false",
+        fields="files(id)",
+    ).execute()
+    files = res.get("files", [])
+    if not files:
+        return None
+    buf = io.BytesIO()
+    dl = MediaIoBaseDownload(buf, drive_svc.files().get_media(fileId=files[0]["id"]))
+    done = False
+    while not done:
+        _, done = dl.next_chunk()
+    contenu = buf.getvalue()
+    if copie and contenu:
+        with open(copie, "wb") as fh:
+            fh.write(contenu)
+        _signaler_cache_config_maj()
+    return contenu
 
 
 def telecharger_config_drive(drive_svc, attente=2):
@@ -794,10 +845,7 @@ def telecharger_config_drive(drive_svc, attente=2):
                     time.sleep(attente * tentative)
     if maj:
         print("  Config d'adressage mise a jour dans le cache.")
-        sortie = os.environ.get("GITHUB_OUTPUT")
-        if sortie:
-            with open(sortie, "a") as fh:
-                fh.write("config_maj=true\n")
+        _signaler_cache_config_maj()
 
 
 def config_manquante():
@@ -2605,20 +2653,11 @@ def _charger_config(drive_svc):
         print("ERREUR : secret DRIVE_CONFIG_FOLDER_ID manquant.")
         sys.exit(1)
     try:
-        res = drive_svc.files().list(
-            q=f"name='config.json' and '{DRIVE_CONFIG_FOLDER_ID}' in parents and trashed=false",
-            fields="files(id)",
-        ).execute()
-        files = res.get("files", [])
-        if not files:
+        contenu = _lire_config_drive(drive_svc, "config.json")
+        if contenu is None:
             print("ERREUR : config.json introuvable dans le dossier Drive config.")
             sys.exit(1)
-        buf = io.BytesIO()
-        dl = MediaIoBaseDownload(buf, drive_svc.files().get_media(fileId=files[0]["id"]))
-        done = False
-        while not done:
-            _, done = dl.next_chunk()
-        cfg = confidentiel.masquer_config(json.loads(buf.getvalue().decode()))
+        cfg = confidentiel.masquer_config(json.loads(contenu.decode()))
         DRIVE_BONS_FOLDER_ID = cfg["drive_bons_folder_id"]
         DRIVE_PC_BONS_FOLDER_ID = str(cfg.get("drive_pc_bons_folder_id", "") or "").strip()
         DRIVE_BDC_FOLDER_ID  = cfg["drive_bdc_folder_id"]
@@ -3087,20 +3126,11 @@ def _charger_gmail_filters(drive_svc):
     global GMAIL_CONF_FROM, GMAIL_CONF_SUBJECT, GMAIL_LABEL_CONF
     global GMAIL_MODIF_SUBJECTS, GMAIL_LABEL_NOM
     try:
-        res = drive_svc.files().list(
-            q=f"name='gmail_filters.json' and '{DRIVE_CONFIG_FOLDER_ID}' in parents and trashed=false",
-            fields="files(id)",
-        ).execute()
-        files = res.get("files", [])
-        if not files:
+        contenu = _lire_config_drive(drive_svc, "gmail_filters.json")
+        if contenu is None:
             print("ERREUR : gmail_filters.json introuvable dans le dossier Drive config.")
             sys.exit(1)
-        buf = io.BytesIO()
-        dl = MediaIoBaseDownload(buf, drive_svc.files().get_media(fileId=files[0]["id"]))
-        done = False
-        while not done:
-            _, done = dl.next_chunk()
-        cfg = confidentiel.masquer_config(json.loads(buf.getvalue().decode("utf-8")))
+        cfg = confidentiel.masquer_config(json.loads(contenu.decode("utf-8")))
         GMAIL_CONF_FROM      = cfg["conf_from"]
         GMAIL_CONF_SUBJECT   = cfg["conf_subject"]
         GMAIL_LABEL_CONF     = cfg["conf_label"]
@@ -3253,14 +3283,14 @@ def _traiter_nouvelles_commandes(drive_svc, gmail_svc, sheets_svc, heure_cron,
         _archiver_depot_manuel(drive_svc, depots_manuels.pop(pdf), pdf,
                                "commande annulee ou remplacee")
 
-    # Avant le retour anticipe ci-dessous : une alerte "anticipee et annulee"
-    # peut attendre une commande de remplacement qui n'arrivera jamais, et
-    # c'est justement les jours sans nouvelle commande qu'elle doit partir.
-    _purger_alertes_anticipation_en_attente(
-        drive_svc, gmail_svc,
-        {p.removeprefix("BonDeCommande_").removesuffix(".pdf") for p in nouveaux})
-
+    # Une alerte "anticipee et annulee" peut attendre une commande de
+    # remplacement qui n'arrivera jamais, et c'est justement les jours sans
+    # nouvelle commande qu'elle doit partir. Avec de nouvelles commandes, la
+    # purge passe APRES leur traitement (≈ 1 s de Drive de moins avant le bon) :
+    # leurs alertes en attente sont alors deja parties, completees.
+    numeros_en_cours = {p.removeprefix("BonDeCommande_").removesuffix(".pdf") for p in nouveaux}
     if not nouveaux:
+        _purger_alertes_anticipation_en_attente(drive_svc, gmail_svc, numeros_en_cours)
         print("Pas de nouvelle commande.")
         return shopopop_token, shopopop_drive_id, shopopop_connecte
 
@@ -3281,6 +3311,7 @@ def _traiter_nouvelles_commandes(drive_svc, gmail_svc, sheets_svc, heure_cron,
             _archiver_depot_manuel(drive_svc, depots_manuels[pdf], pdf, "commande traitee")
         if statut == "stop":
             break
+    _purger_alertes_anticipation_en_attente(drive_svc, gmail_svc, numeros_en_cours)
     return shopopop_token, shopopop_drive_id, shopopop_connecte
 
 if __name__ == "__main__":
