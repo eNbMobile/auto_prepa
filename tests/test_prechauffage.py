@@ -57,14 +57,12 @@ def _prechauffage(monkeypatch, entree):
     monkeypatch.setattr(ap, "_EMPREINTES_MEMO", (object(), {"a.csv": "1"}))
     monkeypatch.setattr(ap, "_TABLES_MOTEUR", None)
     monkeypatch.setattr(ap.sys, "stdin", io.StringIO(entree))
-    monkeypatch.setattr(ap, "build", lambda *a, **k: object())
-    monkeypatch.setattr(ap, "commandes_annulees", lambda d: set())
 
 
 def test_prechauffage_attend_le_signal(monkeypatch, capsys):
     _prechauffage(monkeypatch, "go\n")
     assert ap._prechauffer() == "creds"
-    assert ap._TABLES_MOTEUR == "tables" and ap._EMPREINTES_PRECHAUFFE == {"a.csv": "1"}
+    assert ap._TABLES_MOTEUR == "tables"
     sortie = capsys.readouterr().out
     assert sortie.index("prechargement pret") < sortie.index("depart")
 
@@ -76,33 +74,6 @@ def test_prechauffage_arrete_sans_signal(monkeypatch):
         assert False, "aurait du s'arreter"
     except SystemExit as e:
         assert e.code == 0
-
-
-def _verification(monkeypatch, sur_drive):
-    noms = ap._noms_config_surveilles()
-    avant = {n: "v1" for n in noms}
-    monkeypatch.setattr(ap, "_EMPREINTES_PRECHAUFFE", avant)
-    monkeypatch.setattr(ap, "_EMPREINTES_MEMO", (None, None))
-    monkeypatch.setattr(ap, "_TABLES_MOTEUR", "tables")
-    recharges = []
-    for f in ("_charger_config", "_charger_gmail_filters", "telecharger_config_drive"):
-        monkeypatch.setattr(ap, f, lambda svc, f=f: recharges.append(f))
-    ap._verifier_config_prechauffee(_FauxDrive(sur_drive(noms)))
-    return recharges
-
-
-def test_config_prechauffee_a_jour(monkeypatch):
-    recharges = _verification(monkeypatch, lambda noms: {n: "v1" for n in noms})
-    assert recharges == [] and ap._TABLES_MOTEUR == "tables"
-
-
-def test_config_modifiee_depuis_le_prechauffage(monkeypatch):
-    def modifiee(noms):
-        d = {n: "v1" for n in noms}
-        d["gencod_adresses.csv"] = "v2"
-        return d
-    recharges = _verification(monkeypatch, modifiee)
-    assert len(recharges) == 3 and ap._TABLES_MOTEUR is None
 
 
 def test_registre_annulations_retenu(monkeypatch):

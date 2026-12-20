@@ -239,73 +239,14 @@ def telecharger_bons_email(gmail_svc, cache_dir, a_marquer=None):
 
     return nouveaux
 
-# ---------------------------------------------------------------------------
-# Bons de commande deposes manuellement sur Drive
-# ---------------------------------------------------------------------------
-# Il arrive, tres rarement, qu'aucun email de confirmation ne soit recu pour
-# une commande : sans email, telecharger_bons_email ne la voit jamais et elle
-# n'est donc jamais preparee. Filet de secours : deposer a la main le bon
-# d'encaissement PDF dans le dossier Drive GITHUB/BDC/Traitement manuel (ou
-# GITHUB/MobUDrive_Bons/Traitement manuel). Chaque run le recupere et le
-# traite exactement comme une piece jointe d'email : numero de commande et
-# date de livraison sont alors lus dans le PDF lui-meme, a defaut de sujet
-# d'email. Une fois la commande traitee, le depot est mis a la corbeille pour
-# ne pas etre repris au run suivant (le PDF reste archive par
-# archiver_pdf_drive dans BDC/MM_AAAA/JJ_MM).
-DOSSIER_TRAITEMENT_MANUEL = "Traitement manuel"
-
-# Entete du bon d'encaissement : "Commande : 54868421 - H9 ... LIVRAISON ..."
-_RE_NUMERO_PDF = re.compile(r'Commande\s*:\s*(\d{6,})')
-_RE_NUMERO_NOM = re.compile(r'BonDeCommande[_\- ]*(\d{6,})', re.IGNORECASE)
-
-
-def _dossier_traitement_manuel(drive_svc):
-    """Retourne l'ID du sous-dossier de depot manuel, cherche dans le dossier
-    Drive BDC puis dans le dossier des bons. Comparaison insensible a la casse
-    ('Traitement manuel' / 'traitement manuel'). None s'il n'existe pas."""
-    for parent_id in (DRIVE_BDC_FOLDER_ID, DRIVE_BONS_FOLDER_ID):
-        if not parent_id:
-            continue
-        try:
-            res = drive_svc.files().list(
-                q=(f"'{parent_id}' in parents "
-                   f"and mimeType='application/vnd.google-apps.folder' and trashed=false"),
-                fields="files(id,name)",
-            ).execute()
-        except Exception as e:
-            print(f"  Dossier '{DOSSIER_TRAITEMENT_MANUEL}' inaccessible : {e}")
-            continue
-        for f in res.get("files", []):
-            if f.get("name", "").strip().casefold() == DOSSIER_TRAITEMENT_MANUEL.casefold():
-                return f["id"]
-    return None
-
-
-def _numero_bon_depose(nom_fichier, texte_pdf):
-    """Numero de commande d'un bon depose manuellement : lu dans le nom du
-    fichier (BonDeCommande_NUMERO.pdf), sinon dans l'entete du PDF
-    ("Commande : 54868421 - ..."), sinon dans tout nombre assez long du nom
-    (le fichier peut avoir ete renomme a la main)."""
-    m = _RE_NUMERO_NOM.search(nom_fichier)
-    if m:
-        return m.group(1)
-    m = _RE_NUMERO_PDF.search(texte_pdf)
-    if m:
-        return m.group(1)
-    m = re.search(r'(\d{6,})', nom_fichier)
-    return m.group(1) if m else ""
-
-
-def _commande_deja_traitee(drive_svc, numero, ignorer_parents=()):
+def _commande_deja_traitee(drive_svc, numero):
     """Vrai si la commande a deja ete preparee : elle est alors regeneree
-    (bon redepose a la main, ou email de confirmation remis a traiter) et
-    traiter_commande_pdf nettoie ses lignes de suivi avant de les reecrire et
+    (email de confirmation remis a traiter) et traiter_commande_pdf nettoie ses lignes de suivi avant de les reecrire et
     remplace son bloc dans l'anticipation du jour, pour qu'elle ne ressorte
     pas en double dans l'anticipation et la livraison.
 
-    Critere : son BonDeCommande_NUMERO.pdf est archive sur Drive ailleurs que
-    dans `ignorer_parents` (le dossier de depot manuel) ET porte la propriete
-    Drive BON_GENERE_PROP, posee par archiver_pdf_drive quand le bon de
+    Critere : son BonDeCommande_NUMERO.pdf est archive sur Drive et porte la
+    propriete Drive BON_GENERE_PROP, posee par archiver_pdf_drive quand le bon de
     preparation a bien ete genere. Un PDF archive sans elle (generation
     echouee) n'est pas tenu pour traite : la commande doit au contraire etre
     retentee au run suivant."""
@@ -321,97 +262,9 @@ def _commande_deja_traitee(drive_svc, numero, ignorer_parents=()):
         print(f"    Recherche de {nom} sur Drive echouee : {e}")
         return False
     for f in res.get("files", []):
-        parents = f.get("parents") or []
-        if any(p in ignorer_parents for p in parents):
-            continue
         if (f.get("appProperties") or {}).get(BON_GENERE_PROP) == "1":
             return True
     return False
-
-
-def _archiver_depot_manuel(drive_svc, file_id, nom_fichier, motif):
-    """Met a la corbeille un bon depose manuellement (restaurable depuis Drive,
-    et de toute facon archive dans BDC/MM_AAAA/JJ_MM), pour qu'il ne soit pas
-    repris a chaque run."""
-    try:
-        drive_svc.files().update(fileId=file_id, body={"trashed": True}).execute()
-        print(f"    {nom_fichier} : depot manuel mis a la corbeille ({motif}).")
-    except Exception as e:
-        print(f"    Mise a la corbeille du depot manuel {nom_fichier} echouee : {e}")
-
-
-def telecharger_bons_traitement_manuel(drive_svc, cache_dir):
-    """Recupere les bons de commande deposes a la main dans le dossier Drive de
-    traitement manuel et les prepare comme ceux recus par email.
-
-    Retourne ({filename: (dossier_jj_mm, dossier_mm_aaaa)}, {filename: file_id})
-    ou file_id est l'identifiant Drive du depot, a mettre a la corbeille via
-    _archiver_depot_manuel une fois la commande effectivement traitee."""
-    dossier_id = _dossier_traitement_manuel(drive_svc)
-    if not dossier_id:
-        return {}, {}
-
-    try:
-        res = drive_svc.files().list(
-            q=(f"'{dossier_id}' in parents and mimeType='application/pdf' "
-               f"and trashed=false"),
-            fields="files(id,name)",
-        ).execute()
-        fichiers = res.get("files", [])
-    except Exception as e:
-        print(f"  Dossier '{DOSSIER_TRAITEMENT_MANUEL}' illisible ({e})")
-        return {}, {}
-
-    if not fichiers:
-        return {}, {}
-
-    print(f"  {len(fichiers)} bon(s) a traiter dans '{DOSSIER_TRAITEMENT_MANUEL}'.")
-    nouveaux = {}   # {filename: (dossier_jj_mm, dossier_mm_aaaa)}
-    depots = {}     # {filename: file_id du depot Drive}
-
-    for f in fichiers:
-        nom_depot = f.get("name", "")
-        tmp_path = os.path.join(cache_dir, f"depot_manuel_{f['id']}.pdf")
-        try:
-            download_pdf(drive_svc, f["id"], tmp_path)
-            texte = subprocess.run(["pdftotext", "-layout", tmp_path, "-"],
-                                   capture_output=True, text=True).stdout
-            if not texte.strip():
-                print(f"    {nom_depot} : PDF vide ou illisible, ignore.")
-                continue
-
-            numero = _numero_bon_depose(nom_depot, texte)
-            if not numero:
-                print(f"    {nom_depot} : numero de commande introuvable "
-                      f"(ni dans le nom du fichier, ni dans le PDF), ignore.")
-                continue
-
-            # Une commande deja preparee qu'on redepose est regeneree (bon de
-            # prepa refait apres une mise a jour de config) : traiter_commande_pdf
-            # nettoie alors ses suivis et remplace son anticipation.
-            if _commande_deja_traitee(drive_svc, numero, ignorer_parents=(dossier_id,)):
-                print(f"    {nom_depot} : commande {numero} deja traitee, regeneree.")
-
-            _, _, _, date_cde, _ = extraire_client_creneau_pdf(texte)
-            if not date_cde:
-                print(f"    {nom_depot} : date de retrait/livraison introuvable "
-                      f"dans le PDF, ignore.")
-                continue
-
-            filename = f"BonDeCommande_{numero}.pdf"
-            os.replace(tmp_path, os.path.join(cache_dir, filename))
-            nouveaux[filename] = (date_cde[:5].replace('/', '_'),    # JJ_MM
-                                  date_cde[3:].replace('/', '_'))    # MM_AAAA
-            depots[filename] = f["id"]
-            print(f"    => {filename} OK (depot manuel, livraison {date_cde})")
-
-        except Exception as e:
-            print(f"    Erreur traitement du depot manuel {nom_depot} : {e}")
-        finally:
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
-
-    return nouveaux, depots
 
 
 def _telecharger_bdc_archive_drive(drive_svc, numero):
@@ -800,18 +653,10 @@ def _md5_fichier(chemin):
 _EMPREINTES_MEMO = (None, None)
 
 
-def _empreintes_config_drive(drive_svc, noms, memo=True):
+def _empreintes_config_drive(drive_svc, noms):
     """{nom: md5Checksum} des fichiers de config sur Drive, en une requete
-    (partagee par tout le run ; memo=False : lecture fraiche, sans toucher au
-    memo du run, pour un thread)."""
+    (partagee par tout le run)."""
     global _EMPREINTES_MEMO
-    if not memo:
-        res = drive_svc.files().list(
-            q=f"'{DRIVE_CONFIG_FOLDER_ID}' in parents and trashed=false",
-            fields="files(name,md5Checksum)", pageSize=200,
-        ).execute()
-        return {f["name"]: f["md5Checksum"] for f in res.get("files", [])
-                if f.get("md5Checksum") and f["name"] in noms}
     if _EMPREINTES_MEMO[0] is not drive_svc:
         try:
             res = drive_svc.files().list(
@@ -1415,9 +1260,8 @@ def _dossier_annulations(drive_svc, creer=True):
         return None
 
 
-# Identifiant Drive du registre, retenu pour le processus : un aut_prep
-# prechauffe le trouve avant la commande, puis ne fait plus qu'un
-# telechargement (≈ 1 s de moins sur le chemin du bon).
+# Identifiant Drive du registre, retenu pour le processus : une fois trouve,
+# chaque lecture n'est plus qu'un telechargement.
 _ID_REGISTRE_ANNULATIONS = None
 
 
@@ -1504,11 +1348,16 @@ def _ecrire_registre_annulations(drive_svc, registre, file_id):
             os.remove(chemin)
 
 
+# Commandes annulees/remplacees par un mail traite pendant ce run.
+_ANNULEES_CE_RUN = set()
+
+
 def enregistrer_commande_annulee(drive_svc, numero):
     """Inscrit definitivement (fenetre de retention) la commande annulee ou
     remplacee dans le registre Drive, pour qu'elle ne soit plus jamais
     traitee ni anticipee, meme si son email de confirmation n'a pas encore
     ete traite au moment de l'annulation."""
+    _ANNULEES_CE_RUN.add(numero)
     try:
         registre, file_id = _lire_registre_annulations(drive_svc, creer=True)
         if numero in registre:
@@ -1546,23 +1395,22 @@ def commandes_annulees(drive_svc):
 
 
 def _ecarter_commandes_annulees(drive_svc, nouveaux, annulees=None):
-    """Retire des commandes a traiter celles deja annulees/remplacees (leur
-    email de confirmation etait encore non traite quand l'annulation est
-    arrivee). Sans ce filtre, la commande annulee serait preparee et anticipee
-    apres coup — c'est ce qui laissait ancien et nouveau numero en double dans
-    l'anticipation apres une modification de commande."""
+    """Retire des commandes a traiter celles annulees/remplacees dans ce meme
+    run (email de confirmation et mail d'annulation recus ensemble). Le
+    registre Drive n'est plus relu ici : une commande annulee a forcement
+    deja ete traitee lors d'un run precedent (les runs suivent chaque email
+    en quelques secondes), son numero ne revient jamais."""
     if not nouveaux:
         return nouveaux
     if annulees is None:
-        annulees = commandes_annulees(drive_svc)
+        annulees = _ANNULEES_CE_RUN
     if not annulees:
         return nouveaux
     retenus = {}
     for pdf, infos in nouveaux.items():
         numero = pdf.removeprefix("BonDeCommande_").removesuffix(".pdf")
         if numero in annulees:
-            print(f"  Commande {numero} annulee/remplacee : traitement ignore "
-                  f"(registre des annulations).")
+            print(f"  Commande {numero} annulee/remplacee : traitement ignore.")
             cache_path = os.path.join(CACHE_DIR, pdf)
             if os.path.exists(cache_path):
                 os.remove(cache_path)
@@ -2420,10 +2268,11 @@ def _envoyer_email_bon_absent(gmail_svc, numero, motif, detail=""):
     if detail:
         corps += f"\nDetail :\n{detail}\n"
     corps += (
-        f"\nLe bon de commande reste archive sur Drive dans BDC/<mois>/<jour>/ : "
-        f"pour reprendre la commande, deposer une copie de "
-        f"BonDeCommande_{numero}.pdf dans le dossier Drive "
-        f"'{DOSSIER_TRAITEMENT_MANUEL}' (elle sera retraitee au run suivant).\n"
+        f"\nLe bon de commande BonDeCommande_{numero}.pdf reste archive sur Drive "
+        f"dans BDC/<mois>/<jour>/ : "
+        f"pour reprendre la commande, remettre son email de confirmation dans "
+        f"la boite de reception en lui retirant son libelle (il sera retraite "
+        f"au run suivant).\n"
     )
     try:
         msg = MIMEText(corps, "plain", "utf-8")
@@ -3331,10 +3180,8 @@ def _rattrapages_livraison(drive_svc, gmail_svc, sheets_svc,
     return shopopop_token, shopopop_drive_id, shopopop_connecte
 
 
-# Prechauffage : tables du moteur de generation gardees en memoire, et
-# empreintes Drive de la config au moment du chargement.
+# Prechauffage : tables du moteur de generation gardees en memoire.
 _TABLES_MOTEUR = None
-_EMPREINTES_PRECHAUFFE = {}
 
 
 def _preparer_run():
@@ -3359,23 +3206,14 @@ def _preparer_run():
     return creds
 
 
-def _noms_config_surveilles():
-    return CONFIG_FILES + ["prepa_drive_degrade", "config.json", "gmail_filters.json"]
-
-
 def _prechauffer():
     """Prepare le run avant l'arrivee de la commande (connexion, config,
     tables du moteur en memoire), puis attend une ligne sur l'entree standard
     (signal de depart du relais). Entree fermee sans signal : arret."""
-    global _TABLES_MOTEUR, _EMPREINTES_PRECHAUFFE
+    global _TABLES_MOTEUR
     creds = _preparer_run()
     if MOTEUR_PREPA == "python" and not config_manquante():
         _TABLES_MOTEUR = prepa_drive_degrade.charger_tables(WORK_DIR)
-    _EMPREINTES_PRECHAUFFE = dict(_EMPREINTES_MEMO[1] or {})
-    try:
-        commandes_annulees(build("drive", "v3", credentials=creds))  # retient l'id du registre
-    except Exception:  # noqa: BLE001 - relu en entier au depart
-        pass
     print("[jalon] prechargement pret", flush=True)
     if not sys.stdin.readline().strip():
         sys.exit(0)
@@ -3383,45 +3221,10 @@ def _prechauffer():
     return creds
 
 
-def _empreintes_fraiches(drive_svc):
-    """Empreintes Drive actuelles de la config surveillee (memo du run remis a
-    zero : celles du prechargement ont pu changer)."""
-    global _EMPREINTES_MEMO
-    _EMPREINTES_MEMO = (None, None)
-    return _empreintes_config_drive(drive_svc, _noms_config_surveilles())
-
-
-def _verifier_config_prechauffee(drive_svc, apres=None):
-    """Au depart d'un run prechauffe : une requete Drive suffit a verifier que
-    la config n'a pas change depuis le prechargement ; sinon elle est
-    rechargee (et le moteur relit ses fichiers). apres : empreintes deja lues
-    (en parallele de Gmail, cf. _lectures_paralleles)."""
-    global _EMPREINTES_MEMO, _TABLES_MOTEUR
-    noms = _noms_config_surveilles()
-    if apres is None:
-        apres = _empreintes_fraiches(drive_svc)
-    else:
-        _EMPREINTES_MEMO = (drive_svc, dict(apres))
-    if not apres:
-        print("  Config prechargee conservee (empreintes Drive indisponibles).")
-        return
-    avant = {n: m for n, m in _EMPREINTES_PRECHAUFFE.items() if n in noms}
-    if apres == avant:
-        print("[jalon] config prechargee a jour")
-        return
-    print("  Config modifiee sur Drive depuis le prechargement : rechargement.")
-    _TABLES_MOTEUR = None
-    _charger_config(drive_svc)
-    _charger_gmail_filters(drive_svc)
-    telecharger_config_drive(drive_svc)
-    print("[jalon] config rechargee")
-
-
 def _main(creds=None):
     heure_cron = datetime.now(_TZ).strftime("%Hh%M")
 
-    prechauffe = creds is not None
-    if not prechauffe:
+    if creds is None:
         creds = _preparer_run()
     drive_svc = build("drive", "v3", credentials=creds)
     gmail_svc = build("gmail", "v1", credentials=creds)
@@ -3435,27 +3238,26 @@ def _main(creds=None):
     # chaque run.
     shopopop_token, shopopop_drive_id, shopopop_connecte = None, None, False
 
-    # Tout ce qui n'est que lecture (mails de modification, depots manuels,
-    # registre des annulations, empreintes de la config prechargee) est lu
-    # pendant que Gmail fournit les nouvelles commandes ; les confirmations
-    # ne sont libellisees qu'une fois la config verifiee (plus bas).
+    # Les mails de modification/annulation sont cherches pendant que Gmail
+    # fournit les nouvelles commandes. Config : un aut_prep prechauffe garde
+    # celle chargee a son demarrage (modifiee une fois par mois au plus) ; le
+    # suivant, demarre apres ce run, reprend la version de Drive.
+    # Les confirmations ne sont libellisees qu'une fois la config verifiee
+    # presente (plus bas).
     a_marquer = []
     with ThreadPoolExecutor(max_workers=1) as pool:
-        lectures = pool.submit(_lectures_paralleles, drive_svc, gmail_svc, prechauffe)
+        modifications = pool.submit(
+            lambda: _lister_modifications(_service_parallele("gmail", "v1", gmail_svc)))
         nouveaux = telecharger_bons_email(gmail_svc, CACHE_DIR, a_marquer)
         if os.environ.get("PREPA_CHRONO"):
             print("  chrono mail(s) de commande recupere(s)")
-        lu = lectures.result()
-    if prechauffe:
-        _verifier_config_prechauffee(drive_svc, lu["empreintes"])
+        modifications = modifications.result()
 
-    annulees = lu["annulees"]
-    if lu["modifications"]:
+    if modifications:
         shopopop_token, shopopop_drive_id, shopopop_connecte = traiter_modifications_clients(
             drive_svc, gmail_svc, sheets_svc,
             shopopop_token, shopopop_drive_id, shopopop_connecte,
-            messages=lu["modifications"])
-        annulees = None  # le registre vient peut-etre de changer : relu
+            messages=modifications)
 
     # Sans binaire ni config d'adressage, aucun bon ne peut etre genere. Les
     # emails de confirmation ne sont pas encore libellises : on ne les touche
@@ -3477,7 +3279,7 @@ def _main(creds=None):
             shopopop_token, shopopop_drive_id, shopopop_connecte = _traiter_nouvelles_commandes(
                 drive_svc, gmail_svc, sheets_svc, heure_cron,
                 shopopop_token, shopopop_drive_id, shopopop_connecte,
-                recuperes=(nouveaux, lu["manuels"], annulees))
+                nouveaux=nouveaux)
         finally:
             _rattrapages_livraison(drive_svc, gmail_svc, sheets_svc,
                                    shopopop_token, shopopop_drive_id, shopopop_connecte)
@@ -3489,59 +3291,6 @@ def _service_parallele(nom, version, defaut):
     if _CREDS is None:
         return defaut
     return build(nom, version, credentials=_CREDS, cache_discovery=False)
-
-
-def _lectures_paralleles(drive_svc, gmail_svc, prechauffe):
-    """Lectures faites pendant que Gmail fournit les nouvelles commandes,
-    chacune dans son propre thread (≈ 0,5 s par requete Google sur le
-    telephone : enchainees, elles depassaient la recuperation du mail)."""
-    def modifications():
-        return _lister_modifications(_service_parallele("gmail", "v1", gmail_svc))
-
-    def manuels():
-        try:
-            return telecharger_bons_traitement_manuel(
-                _service_parallele("drive", "v3", drive_svc), CACHE_DIR)
-        except Exception as e:  # noqa: BLE001
-            print(f"  Depots manuels non examines ({type(e).__name__})")
-            return {}, {}
-
-    def annulees():
-        try:
-            return commandes_annulees(_service_parallele("drive", "v3", drive_svc))
-        except Exception as e:  # noqa: BLE001
-            print(f"  Registre des annulations illisible ({type(e).__name__})")
-            return set()
-
-    def empreintes():
-        if not prechauffe:
-            return None
-        try:
-            return _empreintes_config_drive(_service_parallele("drive", "v3", drive_svc),
-                                            _noms_config_surveilles(), memo=False)
-        except Exception as e:  # noqa: BLE001
-            print(f"  Empreintes de la config illisibles ({type(e).__name__})")
-            return None
-
-    taches = {"modifications": modifications, "manuels": manuels,
-              "annulees": annulees, "empreintes": empreintes}
-    debut, durees = time.time(), {}
-
-    def chronometrer(nom, f):
-        def g():
-            try:
-                return f()
-            finally:
-                durees[nom] = time.time() - debut
-        return g
-
-    with ThreadPoolExecutor(max_workers=len(taches)) as pool:
-        futurs = {nom: pool.submit(chronometrer(nom, f)) for nom, f in taches.items()}
-        lu = {nom: f.result() for nom, f in futurs.items()}
-    if os.environ.get("PREPA_CHRONO"):
-        print("  chrono lectures " + ", ".join(
-            f"{nom} {d:.1f} s" for nom, d in sorted(durees.items(), key=lambda x: x[1])))
-    return lu
 
 
 def _marquer_confirmations(gmail_svc, ids):
@@ -3557,52 +3306,17 @@ def _marquer_confirmations(gmail_svc, ids):
 _CREDS = None
 
 
-def _verifications_drive_rares(svc):
-    """Depots manuels et registre des annulations, lus pendant que Gmail
-    recupere les nouvelles commandes (≈ 2 s de Drive retires du chemin du
-    bon). Retourne ((nouveaux_manuels, depots_manuels), annulees)."""
-    try:
-        manuels = telecharger_bons_traitement_manuel(svc, CACHE_DIR)
-    except Exception as e:  # noqa: BLE001
-        print(f"  Depots manuels non examines ({type(e).__name__})")
-        manuels = ({}, {})
-    try:
-        annulees = commandes_annulees(svc)
-    except Exception as e:  # noqa: BLE001
-        print(f"  Registre des annulations illisible ({type(e).__name__})")
-        annulees = set()
-    return manuels, annulees
-
-
 def _traiter_nouvelles_commandes(drive_svc, gmail_svc, sheets_svc, heure_cron,
                                  shopopop_token, shopopop_drive_id, shopopop_connecte,
-                                 recuperes=None):
-    """Traite les nouvelles commandes (emails et depots manuels).
-    recuperes : (nouveaux, (nouveaux_manuels, depots_manuels), annulees) deja
-    lus par _main (annulees None = a relire) ; None = tout lire ici.
+                                 nouveaux=None):
+    """Traite les nouvelles commandes recues par email (nouveaux : deja
+    recuperees par _main ; None = les recuperer ici).
     Retourne (shopopop_token, shopopop_drive_id, shopopop_connecte)."""
-    if recuperes is None:
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            verifs = pool.submit(_verifications_drive_rares,
-                                 _service_parallele("drive", "v3", drive_svc))
-            nouveaux = telecharger_bons_email(gmail_svc, CACHE_DIR)
-            (nouveaux_manuels, depots_manuels), annulees = verifs.result()
-    else:
-        nouveaux, (nouveaux_manuels, depots_manuels), annulees = recuperes
+    if nouveaux is None:
+        nouveaux = telecharger_bons_email(gmail_svc, CACHE_DIR)
 
-    # Bons deposes a la main sur Drive (commande sans email de confirmation) :
-    # meme traitement que ceux recus par email, a partir d'ici.
-    nouveaux.update(nouveaux_manuels)
-
-    nouveaux = _ecarter_commandes_annulees(drive_svc, nouveaux, annulees)
-    print("[jalon] emails, depots manuels et annulations examines")
-
-    # Un bon depose pour une commande entre-temps annulee/remplacee n'a plus
-    # lieu d'etre : sans cela il resterait dans le dossier et serait reexamine
-    # a chaque run.
-    for pdf in [p for p in depots_manuels if p not in nouveaux]:
-        _archiver_depot_manuel(drive_svc, depots_manuels.pop(pdf), pdf,
-                               "commande annulee ou remplacee")
+    nouveaux = _ecarter_commandes_annulees(drive_svc, nouveaux)
+    print("[jalon] emails examines")
 
     # Une alerte "anticipee et annulee" peut attendre une commande de
     # remplacement qui n'arrivera jamais, et c'est justement les jours sans
@@ -3625,11 +3339,6 @@ def _traiter_nouvelles_commandes(drive_svc, gmail_svc, sheets_svc, heure_cron,
         statut, shopopop_token, shopopop_drive_id, shopopop_connecte = traiter_commande_pdf(
             drive_svc, gmail_svc, sheets_svc, pdf, dossier_jj_mm, dossier_mm_aaaa,
             heure_cron, shopopop_token, shopopop_drive_id, shopopop_connecte)
-        # Le depot manuel n'est retire qu'une fois la commande reellement
-        # traitee : sur "retry" (echec de generation) il reste en place et sera
-        # repris au run suivant.
-        if statut == "processed" and pdf in depots_manuels:
-            _archiver_depot_manuel(drive_svc, depots_manuels[pdf], pdf, "commande traitee")
         if statut == "stop":
             break
     _purger_alertes_anticipation_en_attente(drive_svc, gmail_svc, numeros_en_cours)
