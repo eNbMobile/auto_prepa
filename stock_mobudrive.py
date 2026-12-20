@@ -18,9 +18,11 @@ paramètres :
 Tous les produits de l'export sont conservés (pas de sélection par
 classeur ici : c'est le rôle du contrôle de stocks, qui ne retient qu'une
 partie des produits selon leurs classeurs).
+
+stock.xlsx : une ligne d'en-tête "Gencod;Stock UC", puis une ligne par
+gencod, texte "gencod;stock_uc" (même esprit que vms.xlsx).
 """
 import os
-import re
 
 import controle_stocks as cs
 
@@ -28,55 +30,19 @@ NOM_FICHIER = "stock.xlsx"
 _MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
-def _gencod(valeur):
-    """Gencod normalisé comme cs.lire_stock (13 chiffres), ou None."""
-    if isinstance(valeur, float) and valeur.is_integer():
-        valeur = int(valeur)
-    texte = str(valeur if valeur is not None else "").strip()
-    g = texte.lstrip('0').zfill(13) if texte.isdigit() else texte
-    return g if re.match(r'^\d{5,}$', g) else None
-
-
 def ecrire_stock(chemin_src, chemin_sortie, ventes=None):
-    """Copie de l'export de stock (tous les produits), dont « Stock UC »
+    """stock.xlsx (tous les produits de l'export) : une ligne par gencod,
+    texte "gencod;stock_uc", avec en-tête "Gencod;Stock UC". « Stock UC »
     est diminué des ventes si `ventes` est fourni."""
     import openpyxl
-    wb = openpyxl.load_workbook(chemin_src)
-    ws = wb.worksheets[0]
-    idx_g = idx_s = None
-    # L'en-tête n'est pas forcément en 1re ligne (fichier trié à la main) :
-    # on le traite d'abord, puis toutes les autres lignes.
-    lignes = list(enumerate(ws.iter_rows(), start=1))
-    num_entete = next((n for n, r in lignes
-                       if 'gencod' in [str(c.value or "").strip().lower() for c in r]), None)
-    if num_entete is not None:
-        lignes = ([lignes[num_entete - 1]] + lignes[:num_entete - 1] + lignes[num_entete:])
-    for num, row in lignes:
-        if idx_g is None:
-            noms = [str(c.value or "").strip().lower() for c in row]
-            if 'gencod' in noms:
-                idx_g = noms.index('gencod')
-                idx_s = next((i for i, h in enumerate(noms) if re.match(r'stock\s*uc', h)), None)
-                if idx_s is None:
-                    raise ValueError(f"Colonne 'Stock UC' introuvable dans {os.path.basename(chemin_src)}.")
-            continue
-        if not any(c.value not in (None, "") for c in row):
-            continue
-        if not ventes or len(row) <= max(idx_g, idx_s):
-            continue
-        g = _gencod(row[idx_g].value)
-        if not g or not ventes.get(g):
-            continue
-        cellule = row[idx_s]
-        try:
-            stock = float(str(cellule.value if cellule.value is not None else 0)
-                          .replace(',', '.').replace(' ', '') or 0)
-        except ValueError:
-            continue
-        nouveau = round(stock - ventes[g], 3)
-        cellule.value = int(nouveau) if float(nouveau).is_integer() else nouveau
-    if idx_g is None:
-        raise ValueError(f"Colonne 'Gencod' introuvable dans {os.path.basename(chemin_src)}.")
+    stock, _, _ = cs.lire_stock(chemin_src, classeur_requis=False)
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["Gencod;Stock UC"])
+    for gencod in sorted(stock):
+        nouveau = round(stock[gencod] - (ventes or {}).get(gencod, 0), 3)
+        valeur = int(nouveau) if float(nouveau).is_integer() else nouveau
+        ws.append([f"{gencod};{valeur}"])
     wb.save(chemin_sortie)
     return chemin_sortie
 

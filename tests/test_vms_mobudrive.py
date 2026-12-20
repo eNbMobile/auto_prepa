@@ -73,13 +73,13 @@ class TestVmsMobUDrive(unittest.TestCase):
                       {"3000000000001": 2.5, "3000000000002": 0.0})
         wb = openpyxl.load_workbook(os.path.join(self.tmp, "vms.xlsx"))
         lignes = [row[0].value for row in wb.active.iter_rows()]
-        self.assertEqual(lignes, ["3000000000001;2.5", "3000000000002;0.0"])
+        self.assertEqual(lignes, ["Gencod;VMS", "3000000000001;2.5", "3000000000002;0.0"])
 
     def test_gencod_absent_du_vms_map_a_zero(self):
         self._publier(["bon_x.txt"], ["3000000000009"], {})
         wb = openpyxl.load_workbook(os.path.join(self.tmp, "vms.xlsx"))
         lignes = [row[0].value for row in wb.active.iter_rows()]
-        self.assertEqual(lignes, ["3000000000009;0.0"])
+        self.assertEqual(lignes, ["Gencod;VMS", "3000000000009;0.0"])
 
 
 if __name__ == "__main__":
