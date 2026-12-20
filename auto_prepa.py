@@ -695,6 +695,9 @@ def upload_bon(drive_svc, local_path, folder_id=None):
         return False
     filename = os.path.basename(local_path)
 
+    if _CREDS is not None:
+        return _upload_bon_parallele(drive_svc, local_path, folder_id, filename)
+
     # Pas de lecture prealable du dossier (≈ 0,5 s sur le chemin du bon) : un
     # dossier inaccessible fait echouer la creation ci-dessous, signalee.
     try:
@@ -727,6 +730,49 @@ def upload_bon(drive_svc, local_path, folder_id=None):
         print(f"    {filename} => Drive ECHEC ({type(e).__name__}"
               f"{f' HTTP {statut}' if statut else ''})")
         return False
+
+
+def _upload_bon_parallele(drive_svc, local_path, folder_id, filename):
+    """upload_bon en une requete Drive au lieu de deux enchainees (≈ 0,8 s de
+    moins avant la notification de l'appli) : le fichier est cree pendant que
+    l'on cherche, dans un autre thread, un fichier du meme nom deja present
+    (commande regeneree, rare). Les anciens sont mis a la corbeille avant de
+    rendre la main, donc avant la notification : l'appli ne trouve que le
+    nouveau."""
+    def chercher():
+        svc = _service_parallele("drive", "v3", drive_svc)
+        res = svc.files().list(
+            q=f"name='{filename}' and '{folder_id}' in parents and trashed=false",
+            fields="files(id)",
+        ).execute()
+        return [f["id"] for f in res.get("files", [])]
+
+    mimetype = "application/pdf" if filename.lower().endswith(".pdf") else "text/plain"
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        recherche = pool.submit(chercher)
+        try:
+            nouveau = drive_svc.files().create(
+                body={"name": filename, "parents": [folder_id]},
+                media_body=MediaFileUpload(local_path, mimetype=mimetype, resumable=False),
+                fields="id",
+            ).execute()["id"]
+        except Exception as e:
+            statut = getattr(getattr(e, "resp", None), "status", None)
+            print(f"    {filename} => Drive ECHEC ({type(e).__name__}"
+                  f"{f' HTTP {statut}' if statut else ''})")
+            return False
+        try:
+            anciens = [i for i in recherche.result() if i != nouveau]
+        except Exception as e:  # noqa: BLE001
+            print(f"    {filename} : recherche d'un ancien depot impossible ({type(e).__name__})")
+            anciens = []
+    for ancien in anciens:
+        try:
+            drive_svc.files().update(fileId=ancien, body={"trashed": True}).execute()
+        except Exception as e:  # noqa: BLE001
+            print(f"    {filename} : ancien depot non retire ({type(e).__name__})")
+    print(f"    {filename} => Drive OK" + (" (ancien depot remplace)" if anciens else ""))
+    return True
 
 
 # Fichiers sans lesquels aucun bon ne peut etre genere : s'il en manque un, les
