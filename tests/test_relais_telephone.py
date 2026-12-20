@@ -62,15 +62,32 @@ def test_echec_relance_sur_github(monkeypatch, tmp_path):
     monkeypatch.setattr(rt, "signaler_fin", lambda: appels.append("termine"))
     monkeypatch.setattr(rt, "relancer_sur_github", lambda raison: appels.append("github"))
 
-    class Resultat:
-        def __init__(self, code):
-            self.returncode = code
-
-    monkeypatch.setattr(rt.subprocess, "run", lambda *a, **k: Resultat(1))
+    monkeypatch.setattr(rt, "lancer_horodate", lambda *a, **k: 1)
     rt.executer_run({"source": "gmail"})
-    monkeypatch.setattr(rt.subprocess, "run", lambda *a, **k: Resultat(0))
+    monkeypatch.setattr(rt, "lancer_horodate", lambda *a, **k: 0)
     rt.executer_run({"source": "gmail"})
     assert appels == ["github", "termine"]
+
+
+def test_sortie_horodatee(tmp_path):
+    import io
+    import sys
+    import time
+    log = io.StringIO()
+    code = rt.lancer_horodate([sys.executable, "-c", "print('a'); print('b')"],
+                              log, time.time(), 30)
+    lignes = log.getvalue().splitlines()
+    assert code == 0
+    assert [l.split("s ", 1)[1] for l in lignes] == ["a", "b"]
+
+
+def test_sortie_horodatee_timeout(tmp_path):
+    import io
+    import sys
+    import time
+    code = rt.lancer_horodate([sys.executable, "-c", "import time; time.sleep(5)"],
+                              io.StringIO(), time.time(), 0.5)
+    assert code == "timeout"
 
 
 def test_secours_passe_par_le_worker_puis_direct(monkeypatch):

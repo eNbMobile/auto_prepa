@@ -173,33 +173,52 @@ def fichier_log(suffixe=""):
     return os.path.join(DOSSIER_LOGS, time.strftime("%Y%m%d-%H%M%S") + suffixe + ".log")
 
 
+def lancer_horodate(cmd, log, debut, timeout, **kwargs):
+    """Lance cmd en préfixant chaque ligne de sa sortie par le temps écoulé
+    depuis debut (secondes), pour voir quelle étape prend du temps.
+    Renvoie le code de sortie, ou "timeout"."""
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, errors="replace", **kwargs)
+    minuteur = threading.Timer(timeout, proc.kill)
+    minuteur.start()
+    try:
+        for ligne in proc.stdout:
+            log.write(f"{time.time() - debut:6.1f}s {ligne}")
+            log.flush()
+        code = proc.wait()
+    finally:
+        minuteur.cancel()
+    return "timeout" if code < 0 and time.time() - debut >= timeout else code
+
+
 def executer_run(demande):
-    mettre_a_jour_code()
-    os.makedirs(DOSSIER_CACHE, exist_ok=True)
-    work_dir = tempfile.mkdtemp(prefix="aut_prep_")
-    env = {
-        **os.environ,
-        "WORK_DIR": work_dir,
-        "CONFIG_CACHE_DIR": DOSSIER_CACHE,
-        "BOOTSTRAP_LOCAL": "1",
-        "MOTEUR_PREPA": os.environ.get("MOTEUR_PREPA", "python"),
-        "PYTHONUNBUFFERED": "1",
-        "GITHUB_REPOSITORY": DEPOT,
-        "ANTICIPATION_LOCALE": DOSSIER_ANTICIPATION,
-    }
-    env.pop("GITHUB_OUTPUT", None)
     debut = time.time()
+    os.makedirs(DOSSIER_CACHE, exist_ok=True)
     chemin_log = fichier_log()
+    work_dir = tempfile.mkdtemp(prefix="aut_prep_")
     try:
         with open(chemin_log, "w") as log:
             log.write(f"source={demande.get('source', '?')} trace={demande.get('trace', '')}\n")
+            log.write(f"   0.0s demande reçue par le téléphone "
+                      f"{time.strftime('%H:%M:%S', time.gmtime(debut))}.{int(debut % 1 * 1000):03d} UTC\n")
+            mettre_a_jour_code()
+            log.write(f"{time.time() - debut:6.1f}s code à jour (git pull)\n")
             log.flush()
-            code = subprocess.run(
+            env = {
+                **os.environ,
+                "WORK_DIR": work_dir,
+                "CONFIG_CACHE_DIR": DOSSIER_CACHE,
+                "BOOTSTRAP_LOCAL": "1",
+                "MOTEUR_PREPA": os.environ.get("MOTEUR_PREPA", "python"),
+                "PYTHONUNBUFFERED": "1",
+                "GITHUB_REPOSITORY": DEPOT,
+                "ANTICIPATION_LOCALE": DOSSIER_ANTICIPATION,
+            }
+            env.pop("GITHUB_OUTPUT", None)
+            code = lancer_horodate(
                 [sys.executable, os.path.join(ICI, "bootstrap.py"), "auto_prepa.py"],
-                cwd=ICI, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=DUREE_MAX_RUN_S,
-            ).returncode
-    except subprocess.TimeoutExpired:
-        code = "timeout"
+                log, debut, DUREE_MAX_RUN_S, cwd=ICI, env=env)
+            log.write(f"{time.time() - debut:6.1f}s fin (code {code})\n")
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
     duree = round(time.time() - debut)
