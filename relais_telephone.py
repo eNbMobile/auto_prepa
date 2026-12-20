@@ -173,9 +173,10 @@ def fichier_log(suffixe=""):
     return os.path.join(DOSSIER_LOGS, time.strftime("%Y%m%d-%H%M%S") + suffixe + ".log")
 
 
-def lancer_horodate(cmd, log, debut, timeout, **kwargs):
+def lancer_horodate(cmd, log, debut, timeout, sur_ligne=None, **kwargs):
     """Lance cmd en préfixant chaque ligne de sa sortie par le temps écoulé
     depuis debut (secondes), pour voir quelle étape prend du temps.
+    sur_ligne(ligne) est appelé pour chaque ligne.
     Renvoie le code de sortie, ou "timeout"."""
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, errors="replace", **kwargs)
@@ -185,6 +186,8 @@ def lancer_horodate(cmd, log, debut, timeout, **kwargs):
         for ligne in proc.stdout:
             log.write(f"{time.time() - debut:6.1f}s {ligne}")
             log.flush()
+            if sur_ligne:
+                sur_ligne(ligne)
         code = proc.wait()
     finally:
         minuteur.cancel()
@@ -202,6 +205,7 @@ def env_run(work_dir):
         "GITHUB_REPOSITORY": DEPOT,
         "ANTICIPATION_LOCALE": DOSSIER_ANTICIPATION,
         "PREPA_CHRONO": "1",
+        "PREPA_VERROU_SUIVI": os.path.join(DOSSIER_ETAT, "suivi.lock"),
     }
     env.pop("GITHUB_OUTPUT", None)
     return env
@@ -246,8 +250,9 @@ class Prechauffe:
         self.arreter()
         return False
 
-    def lancer(self, log, debut, timeout):
-        """Donne le départ et recopie la sortie horodatée. Renvoie le code."""
+    def lancer(self, log, debut, timeout, sur_ligne=None):
+        """Donne le départ et recopie la sortie horodatée (sur_ligne(ligne)
+        pour chaque ligne après le départ). Renvoie le code."""
         # Préparation faite avant la commande : temps négatifs = avance prise.
         while True:
             try:
@@ -272,10 +277,17 @@ class Prechauffe:
                 t, ligne = element
                 log.write(f"{t - debut:6.1f}s {ligne}")
                 log.flush()
+                if sur_ligne:
+                    sur_ligne(ligne)
             code = self.proc.wait()
         finally:
             minuteur.cancel()
         return "timeout" if code < 0 and time.time() - debut >= timeout else code
+
+    def perime(self):
+        """Mort, ou lancé depuis trop longtemps (connexion, config) : à
+        remplacer pendant un temps creux."""
+        return self.proc.poll() is not None or time.time() - self.debut > DUREE_VIE_PRECHAUFFE_S
 
     def arreter(self):
         try:
@@ -288,10 +300,16 @@ class Prechauffe:
 
 PRECHAUFFE = None
 ATTENTE_PRECHAUFFE_S = 30
+DUREE_VIE_PRECHAUFFE_S = 20 * 60   # renouvelé au-delà, pendant un temps creux
+# aut_prep l'affiche une fois ses bons déposés (cf. MARQUE_LIBERE dans
+# auto_prepa.py) : le run suivant peut partir pendant que celui-ci termine
+# son suivi, sous verrou (PREPA_VERROU_SUIVI).
+MARQUE_LIBERE = "[jalon] suivi en arriere-plan"
+_VERROU_GIT = threading.Lock()
 
 
 def prechauffer():
-    """Prépare le run de la prochaine commande (à faire après chaque run)."""
+    """Prépare le run de la prochaine commande."""
     global PRECHAUFFE
     if PRECHAUFFE is None and os.environ.get("RELAIS_PRECHAUFFE", "1") != "0":
         try:
@@ -300,7 +318,39 @@ def prechauffer():
             journal(f"préchauffage impossible ({type(e).__name__})")
 
 
+_PROCHAIN_CONTROLE = 0.0
+INTERVALLE_CONTROLE_PRECHAUFFE_S = 30
+
+
+def renouveler_prechauffe():
+    """Temps creux : remplace un aut_prep préchauffé mort ou trop ancien
+    (Android peut l'arrêter, sa connexion vieillit). Contrôle toutes les 30 s
+    au plus : un préchauffage qui échoue en boucle ne tourne pas à vide."""
+    global PRECHAUFFE, _PROCHAIN_CONTROLE
+    if time.time() < _PROCHAIN_CONTROLE:
+        return
+    _PROCHAIN_CONTROLE = time.time() + INTERVALLE_CONTROLE_PRECHAUFFE_S
+    if PRECHAUFFE is not None and PRECHAUFFE.perime():
+        ancien, PRECHAUFFE = PRECHAUFFE, None
+        ancien.arreter()
+        mettre_a_jour_code_seul()
+    prechauffer()
+
+
+def mettre_a_jour_code_seul():
+    """git pull, un seul à la fois (plusieurs suivis peuvent finir ensemble)."""
+    if _VERROU_GIT.acquire(blocking=False):
+        try:
+            mettre_a_jour_code()
+        finally:
+            _VERROU_GIT.release()
+
+
 def executer_run(demande):
+    """Lance le run et rend la main dès que ses bons sont déposés (jalon
+    MARQUE_LIBERE) : la fin est alors signalée au worker, qui peut envoyer la
+    commande suivante, et le suivi du run continue en tâche de fond. Sans ce
+    jalon (échec avant les bons), la main est rendue à la fin, comme avant."""
     global PRECHAUFFE
     debut = time.time()
     chemin_log = fichier_log()
@@ -309,32 +359,51 @@ def executer_run(demande):
         journal("aut_prep préchauffé indisponible : lancement normal")
         pre = None
     work_dir = pre.work_dir if pre else tempfile.mkdtemp(prefix="aut_prep_")
-    try:
-        with open(chemin_log, "w") as log:
-            log.write(f"source={demande.get('source', '?')} trace={demande.get('trace', '')}\n")
-            log.write(f"   0.0s demande reçue par le téléphone "
-                      f"{time.strftime('%H:%M:%S', time.gmtime(debut))}.{int(debut % 1 * 1000):03d} UTC"
-                      f"{' (aut_prep préchauffé)' if pre else ''}\n")
-            if pre:
-                code = pre.lancer(log, debut, DUREE_MAX_RUN_S)
-            else:
-                os.makedirs(DOSSIER_CACHE, exist_ok=True)
-                code = lancer_horodate(
-                    [sys.executable, os.path.join(ICI, "bootstrap.py"), "auto_prepa.py"],
-                    log, debut, DUREE_MAX_RUN_S, cwd=ICI, env=env_run(work_dir))
-            log.write(f"{time.time() - debut:6.1f}s fin (code {code})\n")
-    finally:
-        shutil.rmtree(work_dir, ignore_errors=True)
-    duree = round(time.time() - debut)
-    journal(f"run {demande.get('source', '?')} terminé : code {code} en {duree} s")
-    if code == 0:
+    libere = threading.Event()
+
+    def sur_ligne(ligne):
+        if ligne.startswith(MARQUE_LIBERE):
+            libere.set()
+
+    def derouler():
+        code = "erreur"
+        try:
+            with open(chemin_log, "w") as log:
+                log.write(f"source={demande.get('source', '?')} trace={demande.get('trace', '')}\n")
+                log.write(f"   0.0s demande reçue par le téléphone "
+                          f"{time.strftime('%H:%M:%S', time.gmtime(debut))}.{int(debut % 1 * 1000):03d} UTC"
+                          f"{' (aut_prep préchauffé)' if pre else ''}\n")
+                if pre:
+                    code = pre.lancer(log, debut, DUREE_MAX_RUN_S, sur_ligne)
+                else:
+                    os.makedirs(DOSSIER_CACHE, exist_ok=True)
+                    code = lancer_horodate(
+                        [sys.executable, os.path.join(ICI, "bootstrap.py"), "auto_prepa.py"],
+                        log, debut, DUREE_MAX_RUN_S, sur_ligne, cwd=ICI, env=env_run(work_dir))
+                log.write(f"{time.time() - debut:6.1f}s fin (code {code})\n")
+        finally:
+            shutil.rmtree(work_dir, ignore_errors=True)
+            duree = round(time.time() - debut)
+            journal(f"run {demande.get('source', '?')} terminé : code {code} en {duree} s")
+            if code != 0:
+                relancer_sur_github(f"échec sur le téléphone (code {code})")
+            elif not libere.is_set():
+                signaler_fin()
+            # Après le run et non avant (≈ 0,6 s de gagnées sur chaque
+            # commande) : le code récupéré sert au prochain préchauffage.
+            mettre_a_jour_code_seul()
+
+    tache = threading.Thread(target=derouler, daemon=True)
+    tache.start()
+    while tache.is_alive() and not libere.wait(0.1):
+        pass
+    if libere.is_set():
+        # Bons déposés : le suivant se prépare et le worker peut l'envoyer.
+        prechauffer()
+        journal(f"run {demande.get('source', '?')} : bons déposés, suivi en tâche de fond")
         signaler_fin()
     else:
-        relancer_sur_github(f"échec sur le téléphone (code {code})")
-    # Après le run et non avant (≈ 0,6 s de gagnées sur chaque commande) :
-    # le run suivant part du code récupéré ici, déjà préparé.
-    mettre_a_jour_code()
-    prechauffer()
+        prechauffer()
 
 
 def boucle_runs(file_runs, arret):
@@ -343,6 +412,7 @@ def boucle_runs(file_runs, arret):
         try:
             demande = file_runs.get(timeout=1)
         except queue.Empty:
+            renouveler_prechauffe()
             continue
         try:
             executer_run(demande)

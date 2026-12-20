@@ -233,3 +233,73 @@ def test_prechauffe_arrete_sans_signal(monkeypatch, tmp_path):
     pre.proc.stdin.close()
     assert pre.proc.wait(timeout=10) == 0
     pre.arreter()
+
+
+FAUX_AUT_PREP_SUIVI = """
+import sys, time
+print("[jalon] prechargement pret", flush=True)
+if not sys.stdin.readline().strip():
+    sys.exit(0)
+print("bon depose")
+print("[jalon] suivi en arriere-plan", flush=True)
+time.sleep(1.5)
+print("suivi termine")
+sys.exit(int(sys.argv[1]) if len(sys.argv) > 1 else 0)
+"""
+
+
+def test_main_rendue_des_les_bons_deposes(monkeypatch, tmp_path):
+    import time
+    _faux_prechauffe(monkeypatch, tmp_path, FAUX_AUT_PREP_SUIVI)
+    appels = []
+    monkeypatch.setattr(rt, "signaler_fin", lambda: appels.append("termine"))
+    monkeypatch.setattr(rt, "relancer_sur_github", lambda r: appels.append("github"))
+    rt.PRECHAUFFE = rt.Prechauffe()
+    assert rt.PRECHAUFFE.attendre(20)
+    debut = time.time()
+    rt.executer_run({"source": "gmail"})
+    assert time.time() - debut < 1.2          # sans attendre le suivi
+    assert appels == ["termine"]
+    chemin = next((tmp_path / "logs").iterdir())
+    assert "suivi termine" not in chemin.read_text()
+    fin = time.time() + 10
+    while "fin (code 0)" not in chemin.read_text() and time.time() < fin:
+        time.sleep(0.1)
+    time.sleep(0.2)
+    assert "suivi termine" in chemin.read_text()
+    assert appels == ["termine"]              # fin signalée une seule fois
+
+
+def test_echec_du_suivi_relance_sur_github(monkeypatch, tmp_path):
+    import time
+    _faux_prechauffe(monkeypatch, tmp_path, FAUX_AUT_PREP_SUIVI.replace(
+        "sys.exit(int(sys.argv[1]) if len(sys.argv) > 1 else 0)", "sys.exit(2)"))
+    appels = []
+    monkeypatch.setattr(rt, "signaler_fin", lambda: appels.append("termine"))
+    monkeypatch.setattr(rt, "relancer_sur_github", lambda r: appels.append("github"))
+    rt.PRECHAUFFE = rt.Prechauffe()
+    assert rt.PRECHAUFFE.attendre(20)
+    rt.executer_run({"source": "gmail"})
+    fin = time.time() + 10
+    while len(appels) < 2 and time.time() < fin:
+        time.sleep(0.1)
+    assert appels == ["termine", "github"]
+
+
+def test_prechauffe_perime_renouvele(monkeypatch, tmp_path):
+    _faux_prechauffe(monkeypatch, tmp_path)
+    monkeypatch.setenv("RELAIS_PRECHAUFFE", "1")
+    monkeypatch.setattr(rt, "_PROCHAIN_CONTROLE", 0.0)
+    ancien = rt.Prechauffe()
+    assert ancien.attendre(20)
+    rt.PRECHAUFFE = ancien
+    monkeypatch.setattr(rt, "DUREE_VIE_PRECHAUFFE_S", 0)
+    rt.renouveler_prechauffe()
+    nouveau = rt.PRECHAUFFE
+    try:
+        assert nouveau is not ancien and ancien.proc.poll() is not None
+        rt.renouveler_prechauffe()            # contrôle espacé : rien de plus
+        assert rt.PRECHAUFFE is nouveau
+    finally:
+        nouveau.arreter()
+        rt.PRECHAUFFE = None
