@@ -3,6 +3,7 @@
 //
 //   POST /register-token  {token}           l'appli enregistre son token FCM
 //   POST /notify          {numero[, bon]}   aut_prep signale un nouveau bon
+//   POST /notify-stock    (corps ignoré)    aut_prep signale stock.xlsx/vms.xlsx a jour
 //
 // `bon` (facultatif) : bon_prepa_NUMERO.txt compressé (zlib, niveau 9) puis
 // encodé en base64 par aut_prep. Transmis dans le champ « bon » du message
@@ -11,7 +12,12 @@
 // l'affiche alors sans attendre Drive. Au-delà, le message part sans lui et
 // l'appli télécharge le bon sur Drive, comme avant.
 //
-// Les deux routes exigent « Authorization: Bearer RELAY_SECRET ».
+// /notify-stock ne joint jamais de fichier (stock.xlsx et vms.xlsx sont bien
+// trop volumineux pour un message FCM) : juste le signal « va les
+// retélécharger dans MobUDrive_Bons », pour que l'appli le fasse seule, sans
+// attendre que l'utilisateur ouvre les paramètres pour forcer la mise à jour.
+//
+// Toutes les routes exigent « Authorization: Bearer RELAY_SECRET ».
 
 const KV_TOKEN_KEY = "device_token";
 const FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
@@ -208,6 +214,27 @@ export default {
       // « OK bon N » : aut_prep sait que l'appli a reçu le bon (en N messages)
       // et n'a pas à aller le chercher sur Drive.
       return new Response(morceaux.length ? `OK bon ${morceaux.length}` : "OK", { status: 200 });
+    }
+
+    if (url.pathname === "/notify-stock") {
+      const deviceToken = await env.PUSH_TOKENS.get(KV_TOKEN_KEY);
+      if (!deviceToken) {
+        console.log("notify-stock: aucun token enregistré, notification ignorée");
+        return new Response("Aucun appareil enregistré", { status: 204 });
+      }
+      let serviceAccount;
+      try {
+        serviceAccount = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_JSON);
+      } catch {
+        return new Response("FIREBASE_SERVICE_ACCOUNT_JSON mal configuré", { status: 500 });
+      }
+      try {
+        await sendFcmData(serviceAccount, deviceToken, { type: "maj_stock" });
+      } catch (err) {
+        console.log(`notify-stock: échec envoi FCM : ${err.message}`);
+        return new Response(`Echec envoi FCM : ${err.message}`, { status: 502 });
+      }
+      return new Response("OK", { status: 200 });
     }
 
     return new Response("Not found", { status: 404 });

@@ -4,7 +4,10 @@ Stock consultable depuis l'application MobUDrive.
 
 Dépose dans le dossier Drive des bons (MobUDrive_Bons, clé
 « drive_bons_folder_id » de config.json) le fichier stock.xlsx, toujours
-sous ce nom (le précédent est mis à la corbeille Drive, donc restaurable) :
+sous ce nom (le précédent est mis à la corbeille Drive, donc restaurable),
+puis notifie l'appli par push (notifier_appli_stock) pour qu'elle le
+retélécharge sans attendre que l'utilisateur force la mise à jour depuis les
+paramètres :
 
   - contrôle de stocks : export du matin (j.xlsx) ;
   - routine du soir (Générer Ventes) : stock J1 (j1.xlsx du dossier
@@ -134,6 +137,11 @@ def publier(chemin_local, dossier=None):
     svc.files().create(body={"name": NOM_FICHIER, "parents": [dossier]},
                        media_body=media, fields="id").execute()
     print(f"  {NOM_FICHIER} → Drive MobUDrive_Bons OK")
+    try:
+        import auto_prepa as ap
+        ap.notifier_appli_stock()
+    except Exception as e:
+        print(f"  Notification stock (push) impossible : {type(e).__name__}")
     return True
 
 

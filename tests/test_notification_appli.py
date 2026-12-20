@@ -112,3 +112,39 @@ def test_reponse_bon_joint_en_plusieurs_messages(monkeypatch, capsys):
     monkeypatch.setattr(ap.urllib.request, "urlopen", lambda req, timeout=None: RepBon3())
     assert ap.notifier_appli_prepa("123", "x" * 9000) is True
     assert "bon joint en 3 messages" in capsys.readouterr().out
+
+
+def test_stock_sans_configuration_rien_n_est_envoye(monkeypatch):
+    for v in ("PUSH_RELAY_URL", "PUSH_RELAY_SECRET", "PUSH_DELAY_URL", "PUSH_DELAY_SECRET"):
+        monkeypatch.delenv(v, raising=False)
+    appels = _capturer(monkeypatch)
+    assert ap.notifier_appli_stock() is False
+    assert appels == []
+
+
+def test_stock_url_sans_schema_ni_chemin_completee(monkeypatch):
+    monkeypatch.setenv("PUSH_RELAY_URL", "notif.exemple.workers.dev")
+    monkeypatch.setenv("PUSH_RELAY_SECRET", "s3cret")
+    appels = _capturer(monkeypatch)
+    assert ap.notifier_appli_stock() is True
+    req = appels[0]
+    assert req.full_url == "https://notif.exemple.workers.dev/notify-stock"
+    assert req.get_header("Authorization") == "Bearer s3cret"
+
+
+def test_stock_url_notify_remplacee_par_notify_stock(monkeypatch):
+    monkeypatch.setenv("PUSH_RELAY_URL", "https://notif.exemple.workers.dev/notify")
+    monkeypatch.setenv("PUSH_RELAY_SECRET", "s3cret")
+    appels = _capturer(monkeypatch)
+    ap.notifier_appli_stock()
+    assert appels[0].full_url == "https://notif.exemple.workers.dev/notify-stock"
+
+
+def test_stock_echec_sans_exception(monkeypatch):
+    monkeypatch.setenv("PUSH_RELAY_URL", "notif.exemple.workers.dev")
+    monkeypatch.setenv("PUSH_RELAY_SECRET", "s3cret")
+
+    def panne(*a, **k):
+        raise OSError("réseau")
+    monkeypatch.setattr(ap.urllib.request, "urlopen", panne)
+    assert ap.notifier_appli_stock() is False

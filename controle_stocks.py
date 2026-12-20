@@ -748,7 +748,8 @@ def calculer_vms(gencods, date_reference, nb_semaines=5):
 def publier_vms_mobudrive(gencods, vms_map):
     """Dépose vms.xlsx (une ligne par gencod, texte "gencod;vms") dans
     MobUDrive_Bons (DRIVE_BONS_FOLDER_ID), après avoir mis l'ancien à la
-    corbeille Drive. Retourne True si le dépôt a réussi."""
+    corbeille Drive, puis notifie l'appli par push (notifier_appli_stock).
+    Retourne True si le dépôt a réussi."""
     import openpyxl
     from googleapiclient.http import MediaFileUpload
 
@@ -783,6 +784,11 @@ def publier_vms_mobudrive(gencods, vms_map):
     svc.files().create(body={"name": nom_fichier, "parents": [DRIVE_BONS_FOLDER_ID]},
                        media_body=media, fields="id").execute()
     print(f"  {nom_fichier} → Drive MobUDrive_Bons OK")
+    try:
+        import auto_prepa as ap
+        ap.notifier_appli_stock()
+    except Exception as e:
+        print(f"  Notification stock (push) impossible : {type(e).__name__}")
     return True
 
 
