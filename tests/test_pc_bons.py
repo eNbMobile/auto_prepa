@@ -103,6 +103,28 @@ class TestUploadBonDoubleDepot(unittest.TestCase):
         self.assertEqual(drive.files().maj, ["existant"])
         self.assertEqual(drive.files().crees, [])
 
+    def _parallele(self, drive):
+        anciens = (ap._CREDS, ap._service_parallele)
+        ap._CREDS = "creds"
+        ap._service_parallele = lambda nom, version, defaut: defaut
+        self.addCleanup(lambda: (setattr(ap, "_CREDS", anciens[0]),
+                                 setattr(ap, "_service_parallele", anciens[1])))
+
+    def test_upload_parallele_cree_directement(self):
+        drive = _FakeDrive()
+        self._parallele(drive)
+        self.assertTrue(ap.upload_bon(drive, self._tmp.name))
+        self.assertEqual(drive.files().crees, [(os.path.basename(self._tmp.name), BONS_ID)])
+        self.assertEqual(drive.files().maj, [])
+
+    def test_upload_parallele_retire_l_ancien_depot(self):
+        nom = os.path.basename(self._tmp.name)
+        drive = _FakeDrive({(nom, BONS_ID): "existant"})
+        self._parallele(drive)
+        self.assertTrue(ap.upload_bon(drive, self._tmp.name))
+        self.assertEqual(drive.files().crees, [(nom, BONS_ID)])
+        self.assertEqual(drive.files().maj, ["existant"])  # mis a la corbeille
+
 
 class TestSupprimerBonsDrivePcBons(unittest.TestCase):
     def setUp(self):
