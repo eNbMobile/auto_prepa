@@ -6,6 +6,8 @@ import json
 import re
 import shutil
 import subprocess
+import contextlib
+import traceback
 import io
 import base64
 import csv
@@ -32,6 +34,7 @@ import arbitrage_fruits_legumes
 import confidentiel
 import livraison_drive
 import moteur_ombre
+import prepa_drive_degrade
 import verif_avoirs
 
 _BASE = os.path.dirname(os.path.abspath(__file__))
@@ -2634,6 +2637,11 @@ def log_ecart_drive(drive_svc, numero, articles_pdf, produits_pdf, articles_gen,
 LOCK_FILE = os.path.expanduser("~/.auto_prepa.lock")
 
 def main():
+    # Prechauffage (relais du telephone, PREPA_PRECHARGE) : tout ce qui ne
+    # depend pas de la commande est fait AVANT son arrivee, hors verrou ; le
+    # run attend ensuite le signal de depart sur l'entree standard.
+    creds = _prechauffer() if os.environ.get("PREPA_PRECHARGE") else None
+
     lock_f = open(LOCK_FILE, 'w')
     try:
         fcntl.flock(lock_f, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -2642,7 +2650,7 @@ def main():
         sys.exit(0)
 
     try:
-        _main()
+        _main(creds)
     finally:
         fcntl.flock(lock_f, fcntl.LOCK_UN)
         lock_f.close()
@@ -2755,6 +2763,24 @@ def _zoner_fruits_legumes(chemin_bon):
         return []
 
 
+def _generer_en_memoire():
+    """Moteur Python execute dans ce processus avec les tables prechargees
+    (_prechauffer) : ni demarrage d'un second Python ni relecture des CSV.
+    Meme interface que subprocess.run (returncode, stdout, stderr)."""
+    sortie, erreurs = io.StringIO(), io.StringIO()
+    code = 0
+    with contextlib.redirect_stdout(sortie), contextlib.redirect_stderr(erreurs):
+        try:
+            prepa_drive_degrade.Moteur(WORK_DIR).executer(tables=_TABLES_MOTEUR)
+        except SystemExit as e:
+            code = e.code if isinstance(e.code, int) else 1
+        except Exception:  # noqa: BLE001 - meme effet qu'un plantage du moteur
+            traceback.print_exc()
+            code = 1
+    return subprocess.CompletedProcess(["moteur-en-memoire"], code,
+                                       sortie.getvalue(), erreurs.getvalue())
+
+
 def _traiter_commande_pdf(drive_svc, gmail_svc, sheets_svc, pdf, dossier_jj_mm, dossier_mm_aaaa,
                           heure_cron, shopopop_token, shopopop_drive_id, shopopop_connecte):
     """Genere le bon_prepa/bon_anticipation d'un BonDeCommande_NUMERO.pdf deja
@@ -2842,8 +2868,11 @@ def _traiter_commande_pdf(drive_svc, gmail_svc, sheets_svc, pdf, dossier_jj_mm, 
     ombre = (moteur_ombre.preparer(WORK_DIR, pdf)
              if moteur_ombre.actif(MOTEUR_PREPA) else None)
     t_moteur = time.perf_counter()
-    r = subprocess.run(commande, cwd=WORK_DIR,
-                       capture_output=True, text=True, timeout=120)
+    if _TABLES_MOTEUR is not None and MOTEUR_PREPA == "python":
+        r = _generer_en_memoire()
+    else:
+        r = subprocess.run(commande, cwd=WORK_DIR,
+                           capture_output=True, text=True, timeout=120)
     duree_moteur = time.perf_counter() - t_moteur
 
     if DEBUG_RAW_DIR:
@@ -3210,9 +3239,15 @@ def _rattrapages_livraison(drive_svc, gmail_svc, sheets_svc,
     return shopopop_token, shopopop_drive_id, shopopop_connecte
 
 
-def _main():
-    heure_cron = datetime.now(_TZ).strftime("%Hh%M")
+# Prechauffage : tables du moteur de generation gardees en memoire, et
+# empreintes Drive de la config au moment du chargement.
+_TABLES_MOTEUR = None
+_EMPREINTES_PRECHAUFFE = {}
 
+
+def _preparer_run():
+    """Connexion Google et chargement de la config (identique pour toutes les
+    commandes). Retourne les identifiants Google."""
     os.makedirs(WORK_DIR, exist_ok=True)
     os.makedirs(CACHE_DIR, exist_ok=True)
 
@@ -3223,15 +3258,69 @@ def _main():
     global _CREDS
     creds = _CREDS = get_credentials()
     drive_svc = build("drive", "v3", credentials=creds)
-    gmail_svc = build("gmail", "v1", credentials=creds)
-    sheets_svc = build("sheets", "v4", credentials=creds)
-
     print("[jalon] connexion Google OK")
     _charger_config(drive_svc)
     _charger_gmail_filters(drive_svc)
     print("[jalon] config.json et filtres Gmail charges")
     telecharger_config_drive(drive_svc)
     print("[jalon] config d'adressage et binaire telecharges")
+    return creds
+
+
+def _noms_config_surveilles():
+    return CONFIG_FILES + ["prepa_drive_degrade", "config.json", "gmail_filters.json"]
+
+
+def _prechauffer():
+    """Prepare le run avant l'arrivee de la commande (connexion, config,
+    tables du moteur en memoire), puis attend une ligne sur l'entree standard
+    (signal de depart du relais). Entree fermee sans signal : arret."""
+    global _TABLES_MOTEUR, _EMPREINTES_PRECHAUFFE
+    creds = _preparer_run()
+    if MOTEUR_PREPA == "python" and not config_manquante():
+        _TABLES_MOTEUR = prepa_drive_degrade.charger_tables(WORK_DIR)
+    _EMPREINTES_PRECHAUFFE = dict(_EMPREINTES_MEMO[1] or {})
+    print("[jalon] prechargement pret", flush=True)
+    if not sys.stdin.readline().strip():
+        sys.exit(0)
+    print("[jalon] depart", flush=True)
+    return creds
+
+
+def _verifier_config_prechauffee(drive_svc):
+    """Au depart d'un run prechauffe : une requete Drive suffit a verifier que
+    la config n'a pas change depuis le prechargement ; sinon elle est
+    rechargee (et le moteur relit ses fichiers)."""
+    global _EMPREINTES_MEMO, _TABLES_MOTEUR
+    noms = _noms_config_surveilles()
+    _EMPREINTES_MEMO = (None, None)
+    apres = _empreintes_config_drive(drive_svc, noms)
+    if not apres:
+        print("  Config prechargee conservee (empreintes Drive indisponibles).")
+        return
+    avant = {n: m for n, m in _EMPREINTES_PRECHAUFFE.items() if n in noms}
+    if apres == avant:
+        print("[jalon] config prechargee a jour")
+        return
+    print("  Config modifiee sur Drive depuis le prechargement : rechargement.")
+    _TABLES_MOTEUR = None
+    _charger_config(drive_svc)
+    _charger_gmail_filters(drive_svc)
+    telecharger_config_drive(drive_svc)
+    print("[jalon] config rechargee")
+
+
+def _main(creds=None):
+    heure_cron = datetime.now(_TZ).strftime("%Hh%M")
+
+    prechauffe = creds is not None
+    if not prechauffe:
+        creds = _preparer_run()
+    drive_svc = build("drive", "v3", credentials=creds)
+    gmail_svc = build("gmail", "v1", credentials=creds)
+    sheets_svc = build("sheets", "v4", credentials=creds)
+    if prechauffe:
+        _verifier_config_prechauffee(drive_svc)
     # chemin_prepa_ramasse.csv n'est plus renvoye sur Drive a chaque run :
     # il vient d'en etre telecharge et n'est modifie qu'a la main (mensuel).
 
