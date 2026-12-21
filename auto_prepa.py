@@ -32,6 +32,7 @@ from googleapiclient.http import MediaIoBaseDownload, MediaFileUpload
 import adresses_inconnues
 import arbitrage_fruits_legumes
 import confidentiel
+import journal_runs
 import livraison_drive
 import moteur_ombre
 import prepa_drive_degrade
@@ -2615,6 +2616,9 @@ def main():
     # Prechauffage (relais du telephone, PREPA_PRECHARGE) : tout ce qui ne
     # depend pas de la commande est fait AVANT son arrivee, hors verrou ; le
     # run attend ensuite le signal de depart sur l'entree standard.
+    # Journal du run (MobUDrive_Config/Archives/logs_BDC) : chaque ligne
+    # affichee, horodatee, avec l'executant (GH ou Telephone).
+    journal_runs.demarrer()
     creds = _prechauffer() if os.environ.get("PREPA_PRECHARGE") else None
 
     lock_f = open(LOCK_FILE, 'w')
@@ -2624,11 +2628,29 @@ def main():
         print("Une autre instance est deja en cours d'execution.")
         sys.exit(0)
 
+    journal_runs.ajouter(f"debut du run aut_prep (executant : {journal_runs.executant()})")
+    fin = "fin du run (code 0)"
     try:
         _main(creds)
+    except SystemExit as e:
+        fin = f"fin du run (code {e.code if e.code is not None else 0})"
+        raise
+    except BaseException as e:
+        fin = f"fin du run en erreur ({type(e).__name__})"
+        journal_runs.ajouter(traceback.format_exc())
+        raise
     finally:
         fcntl.flock(lock_f, fcntl.LOCK_UN)
         lock_f.close()
+        # En dernier : ne retarde ni les bons ni les mails.
+        journal_runs.ajouter(fin)
+        if _CREDS is not None:
+            try:
+                journal_runs.deposer(build("drive", "v3", credentials=_CREDS,
+                                           cache_discovery=False),
+                                     DRIVE_CONFIG_FOLDER_ID)
+            except Exception as e:
+                print(f"Journal du run non depose : {type(e).__name__}")
 
 def _charger_config(drive_svc):
     """Charge config.json depuis DRIVE_CONFIG_FOLDER_ID et initialise les globals."""
