@@ -76,10 +76,10 @@ const URL_TELEPHONE = 'http://127.0.0.1:8787/lancer';
 // Le téléphone doit seulement accepter la demande (le traitement se fait ensuite
 // en tâche de fond) : au-delà de ce délai, on bascule sur GitHub.
 const DELAI_REPONSE_RELAIS_MS = 5000;
-// Tests en cours sur le téléphone : false = aucun secours GitHub (téléphone
-// muet, sans battement, échec signalé par /secours, garde-fou de 20 min) ; tout
-// passe par le téléphone, même sans battement récent. Remettre à true après.
-const SECOURS_GITHUB = false;
+// true = secours GitHub actif (téléphone muet 5 s, sans battement, échec
+// signalé par /secours, garde-fou de 20 min). false = tout passe par le
+// téléphone, sans aucun secours (tests).
+const SECOURS_GITHUB = true;
 
 async function lancer(env, fichier, inputs) {
   const reponse = await fetch(
