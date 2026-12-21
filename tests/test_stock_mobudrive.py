@@ -110,6 +110,25 @@ class TestStockMobUDrive(unittest.TestCase):
             "3000000000004;4", "3000000000005;5", "3000000000006;6",
             "3000000000007;7"})
 
+    def test_publier_soir_bout_en_bout(self):
+        # Non-régression : publier_soir() téléchargeait j1.xlsx, le filtrait
+        # déjà une fois (ecrire_stock_soir) puis publier() le refiltrait —
+        # lire_stock() ne retrouvait plus la colonne "Gencod" dans ce format
+        # déjà filtré ("Gencod;Stock UC" en une seule cellule) et levait
+        # ValueError. publier() doit filtrer l'export brut une seule fois.
+        j1 = _export(os.path.join(self.tmp, "j1.xlsx"), [
+            ["3000000000001", "A", 10, "DRIVE X"],
+            ["3000000000002", "B", 5, "DRIVE X"],
+        ])
+        drive = FauxDrive([])
+        with mock.patch.object(sm.cs, "telecharger_fichier_controle", return_value=j1), \
+             mock.patch.object(sm.cs, "_get_drive_service", return_value=drive):
+            self.assertTrue(sm.publier_soir({"3000000000001": 4}))
+        self.assertEqual(drive.crees, ["stock.xlsx"])
+        wb = openpyxl.load_workbook(os.path.join(self.tmp, "stock_mobudrive.xlsx"))
+        lignes = [r[0].value for r in wb.active.iter_rows()]
+        self.assertEqual(set(lignes[1:]), {"3000000000001;6", "3000000000002;5"})
+
     def test_stock_soir(self):
         matin = os.path.join(self.tmp, "matin.xlsx")
         wb = openpyxl.Workbook()

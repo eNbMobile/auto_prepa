@@ -52,13 +52,16 @@ def ecrire_stock_soir(chemin_matin, ventes, chemin_sortie):
     return ecrire_stock(chemin_matin, chemin_sortie, ventes)
 
 
-def publier(chemin_local, dossier=None):
-    """Dépose chemin_local sous le nom stock.xlsx dans MobUDrive_Bons, après
-    avoir mis l'ancien à la corbeille. Retourne True si le dépôt a réussi.
+def publier(chemin_local, dossier=None, ventes=None):
+    """Dépose chemin_local (export brut : Gencod, Stock UC, Classeur…) sous
+    le nom stock.xlsx dans MobUDrive_Bons, après avoir mis l'ancien à la
+    corbeille. Retourne True si le dépôt a réussi.
 
     `dossier` : identifiant de MobUDrive_Bons. À fournir quand l'appelant est
     controle_stocks.py lancé en script : sa config est chargée dans
-    __main__, pas dans le module controle_stocks importé ici."""
+    __main__, pas dans le module controle_stocks importé ici.
+    `ventes` : si fourni, le « Stock UC » déposé est diminué des ventes du
+    jour (routine du soir)."""
     from googleapiclient.http import MediaFileUpload
 
     dossier = dossier or cs.DRIVE_BONS_FOLDER_ID
@@ -68,7 +71,7 @@ def publier(chemin_local, dossier=None):
     # Filtré avant toute opération Drive : en cas d'erreur, l'ancien
     # stock.xlsx reste en place.
     os.makedirs(cs.WORK_DIR, exist_ok=True)
-    filtre = ecrire_stock(chemin_local, os.path.join(cs.WORK_DIR, "stock_mobudrive.xlsx"))
+    filtre = ecrire_stock(chemin_local, os.path.join(cs.WORK_DIR, "stock_mobudrive.xlsx"), ventes)
     svc = cs._get_drive_service()
     if not svc:
         print("  Stock MobUDrive : Drive inaccessible.")
@@ -100,5 +103,4 @@ def publier_soir(ventes):
         "j1.xlsx", dest=os.path.join(cs.WORK_DIR, "j1_mobudrive.xlsx"))
     if not chemin:
         raise FileNotFoundError("j1.xlsx introuvable dans le dossier Contrôle de Stocks.")
-    sortie = ecrire_stock_soir(chemin, ventes, os.path.join(cs.WORK_DIR, "stock_soir_mobudrive.xlsx"))
-    return publier(sortie)
+    return publier(chemin, ventes=ventes)
