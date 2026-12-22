@@ -156,6 +156,8 @@ const WORKFLOWS = {
 
   deplacer_commandes: {
     file: 'deplacer_commandes.yml',
+    // Exécuté par le téléphone (relais_telephone.py), GitHub en secours.
+    cheminTelephone: '/deplacer',
     label: 'Déplacer commandes',
     buildInputs(params) {
       const numeros = (String(params.numeros || '').match(/\d{6,}/g) || []).filter(
@@ -238,6 +240,52 @@ async function dispatchWorkflow(workflow, inputs, token) {
   const errorBody = await response.text();
   console.log(`dispatch ${workflow.file} failed: HTTP ${response.status} - ${errorBody}`);
   return response.status;
+}
+
+// Relais du téléphone vu depuis le tunnel Workers VPC (telephone/README.md).
+const URL_TELEPHONE = 'http://127.0.0.1:8787';
+const DELAI_TELEPHONE_MS = 5000;
+
+function appelTelephone(env, chemin, options) {
+  const delai = new Promise((_, refus) => {
+    setTimeout(() => refus(new Error('délai dépassé')), DELAI_TELEPHONE_MS);
+  });
+  return Promise.race([delai, env.TELEPHONE.fetch(URL_TELEPHONE + chemin, options)]);
+}
+
+/**
+ * Confie la demande au téléphone. Renvoie :
+ *  - 'accepte'   : il s'en charge (et repasse lui-même à GitHub en cas d'échec) ;
+ *  - 'refuse'    : il n'a rien pris (absent, muet, refus 4xx) → GitHub ;
+ *  - 'incertain' : demande envoyée sans confirmation. Ne pas la rejouer sur
+ *    GitHub : un « lendemain » forcé serait appliqué deux fois.
+ * D'où le test préalable par /sante, qui ne lance rien.
+ */
+async function confierAuTelephone(env, chemin, inputs) {
+  if (!env.TELEPHONE || !env.RELAIS_TOKEN) return 'refuse';
+  try {
+    const sante = await appelTelephone(env, '/sante');
+    if (!sante.ok) return 'refuse';
+  } catch (err) {
+    console.log(`téléphone injoignable (${err && err.message}) → GitHub`);
+    return 'refuse';
+  }
+  try {
+    const reponse = await appelTelephone(env, chemin, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.RELAIS_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(inputs),
+    });
+    if (reponse.ok) return 'accepte';
+    console.log(`téléphone : HTTP ${reponse.status}`);
+    return reponse.status < 500 ? 'refuse' : 'incertain';
+  } catch (err) {
+    console.log(`téléphone sans confirmation (${err && err.message})`);
+    return 'incertain';
+  }
 }
 
 function json(data, status = 200) {
@@ -656,13 +704,14 @@ function renderPage(hidden, env) {
  * (activé par [observability] dans wrangler.toml). Rien n'est écrit dans le
  * dépôt ni dans GitHub Actions.
  */
-function journaliserClic(request, workflow, inputs, failureStatus) {
+function journaliserClic(request, workflow, inputs, failureStatus, executant = 'github') {
   const cf = request.cf || {};
   console.log(
     JSON.stringify({
       evenement: 'lancement',
       workflow: workflow.file,
       parametres: inputs,
+      executant,
       resultat: failureStatus ? `echec HTTP ${failureStatus}` : 'ok',
       ip: request.headers.get('cf-connecting-ip') || '',
       appareil: request.headers.get('user-agent') || '',
@@ -700,6 +749,19 @@ export default {
         built = workflow.buildInputs((body && body.params) || {});
       } catch (err) {
         return json({ ok: false, message: err.message }, 400);
+      }
+
+      if (workflow.cheminTelephone) {
+        const etat = await confierAuTelephone(env, workflow.cheminTelephone, built.inputs);
+        if (etat !== 'refuse') {
+          journaliserClic(request, workflow, built.inputs, null, `telephone (${etat})`);
+          return etat === 'accepte'
+            ? json({ ok: true, message: `${workflow.label} lancé sur le téléphone ✅ — ${built.detail}.` })
+            : json({
+              ok: false,
+              message: "Le téléphone n'a pas confirmé la demande : vérifie sur Drive avant de relancer.",
+            }, 502);
+        }
       }
 
       const failureStatus = await dispatchWorkflow(workflow, built.inputs, env.GH_TOKEN);

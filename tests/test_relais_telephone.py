@@ -303,3 +303,66 @@ def test_prechauffe_perime_renouvele(monkeypatch, tmp_path):
     finally:
         nouveau.arreter()
         rt.PRECHAUFFE = None
+
+
+# ── Déplacer commandes ───────────────────────────────────────────────────────
+
+INPUTS_DEPLACER = {"numeros": "111111 222222", "jour": "lendemain de la commande", "date": "",
+                   "forcer": "true", "supprimer": "false"}
+
+
+def _deplacement(monkeypatch, tmp_path, script):
+    (tmp_path / "deplacer_commande.py").write_text(script)
+    monkeypatch.setattr(rt, "ICI", str(tmp_path))
+    monkeypatch.setattr(rt, "DOSSIER_LOGS", str(tmp_path / "logs"))
+    monkeypatch.setattr(rt, "DOSSIER_DEPLACEMENTS", str(tmp_path / "file"))
+    github = []
+    monkeypatch.setattr(rt, "deplacement_sur_github", github.append)
+    rt.deposer_deplacement(INPUTS_DEPLACER)
+    chemin = next((tmp_path / "file").iterdir())
+    rt.executer_deplacement(str(chemin))
+    assert not chemin.exists()
+    return github, next((tmp_path / "logs").glob("*-deplacement.log")).read_text()
+
+
+def test_deplacement_execute_sur_le_telephone(monkeypatch, tmp_path):
+    github, log = _deplacement(monkeypatch, tmp_path, "import sys; print(sys.argv[1:])")
+    assert github == []
+    assert ("['--numeros', '111111 222222', '--jour', 'lendemain de la commande', "
+            "'--date', '', '--forcer']") in log
+
+
+def test_deplacement_seules_les_commandes_en_erreur_vont_sur_github(monkeypatch, tmp_path):
+    # Lignes au format exact de deplacer_commande.main().
+    github, _ = _deplacement(monkeypatch, tmp_path, """
+import sys
+for ok, n in ((True, 111111), (False, 222222)):
+    print(f"  {'OK ' if ok else 'ERREUR'} BonDeCommande_{n}.pdf : message")
+sys.exit(1)
+""")
+    assert github == [{**INPUTS_DEPLACER, "numeros": "222222"}]
+
+
+def test_deplacer_par_http(monkeypatch, tmp_path):
+    monkeypatch.setattr(rt, "DOSSIER_DEPLACEMENTS", str(tmp_path))
+    serveur, file_runs = _serveur(monkeypatch)
+
+    def envoyer(jeton, corps):
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{serveur.server_port}/deplacer", data=json.dumps(corps).encode(),
+            headers={"Authorization": f"Bearer {jeton}"})
+        try:
+            return urllib.request.urlopen(req, timeout=5).status
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    try:
+        assert envoyer("mauvais", INPUTS_DEPLACER) == 403
+        assert envoyer("secret", {"numeros": ""}) == 400
+        assert list(tmp_path.iterdir()) == []
+        assert envoyer("secret", INPUTS_DEPLACER) == 202
+        assert envoyer("secret", INPUTS_DEPLACER) == 202
+        assert len(list(tmp_path.glob("*.json"))) == 2  # chaque demande compte
+        assert file_runs.empty()
+    finally:
+        serveur.shutdown()
