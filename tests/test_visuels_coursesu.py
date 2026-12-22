@@ -108,7 +108,7 @@ def test_acces_refuse_arrete_et_met_en_pause(monkeypatch, tmp_path):
 
     def refuse(req, timeout):
         appels.append(req.full_url)
-        raise urllib.error.HTTPError(req.full_url, 403, "", {}, None)
+        raise urllib.error.HTTPError(req.full_url, 403, "", {"X-DataDome": "protected"}, io.BytesIO(b""))
     monkeypatch.setattr(vc.urllib.request, "urlopen", refuse)
     _file(tmp_path, G1, G2)
     vc.traiter_file()
@@ -116,4 +116,10 @@ def test_acces_refuse_arrete_et_met_en_pause(monkeypatch, tmp_path):
     assert len(appels) == 1
     assert list(tmp_path.glob("*.file"))     # repris après la pause
     etat = json.loads((tmp_path / "etat.json").read_text())
-    assert "acces refuse" in etat["bilan"] and etat["sans_visuel"] == {}
+    assert "HTTP 403 sur www.coursesu.com, anti-robot DataDome" in etat["bilan"] and etat["sans_visuel"] == {}
+
+
+def test_origine_refus():
+    assert vc.origine_refus({}, b"https://geo.captcha-delivery.com/") == "anti-robot DataDome"
+    assert vc.origine_refus({"CF-Mitigated": "challenge"}) == "anti-robot Cloudflare"
+    assert vc.origine_refus({"Server": "nginx"}) == "origine inconnue, serveur nginx"
