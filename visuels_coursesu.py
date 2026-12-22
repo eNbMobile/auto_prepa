@@ -139,6 +139,19 @@ def deja_present(gencod):
 
 # ── Courses U ────────────────────────────────────────────────────────────────
 
+def origine_refus(entetes, corps=b""):
+    """Qui refuse, d'après la réponse (diagnostic, repris dans le bilan)."""
+    noms = {k.lower() for k in entetes.keys()}
+    serveur = (entetes.get("Server") or "?")[:40]
+    if (any("datadome" in n for n in noms) or "datadome" in serveur.lower()
+            or "datadome=" in (entetes.get("Set-Cookie") or "").lower()
+            or b"captcha-delivery.com" in corps):
+        return "anti-robot DataDome"
+    if "cf-mitigated" in noms:
+        return "anti-robot Cloudflare"
+    return f"origine inconnue, serveur {serveur}"
+
+
 def _lire(url):
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT,
                                                "Accept-Language": "fr-FR,fr;q=0.9"})
@@ -147,12 +160,14 @@ def _lire(url):
             donnees = rep.read()
     except urllib.error.HTTPError as e:
         if e.code in (403, 429):
-            raise AccesRefuse(f"HTTP {e.code}") from None
+            hote = urllib.parse.urlsplit(url).hostname
+            raise AccesRefuse(f"HTTP {e.code} sur {hote}, "
+                              f"{origine_refus(e.headers, e.read(20000))}") from None
         raise
     finally:
         time.sleep(DELAI_S)
     if b"captcha-delivery.com" in donnees:
-        raise AccesRefuse("captcha")
+        raise AccesRefuse("captcha, anti-robot DataDome")
     return donnees
 
 
