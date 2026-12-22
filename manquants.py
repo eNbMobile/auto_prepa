@@ -5,17 +5,23 @@ Manquants du jour : transforme la liste des ruptures et substitutions
 dossier Drive GITHUB/Manquants) en PDF « manquants_AAAAMMJJ.pdf » déposé dans
 le même dossier. Lancé à la main depuis les tableaux de bord wf / wf2.
 
-Contenu du PDF, pour les rayons ELDPH seulement (épicerie sucrée, épicerie
-salée, liquides, DPH) ; les produits au rayon inconnu sont ignorés (sauf
-hygiène/entretien reconnus au libellé, classés en DPH) :
-  code-barres EAN13 scannable + EAN, libellé, promo, prix unitaire, quantité
-  manquante (à collecter - collectée), type de manquant.
+Contenu du PDF : une feuille par personne (prénom), avec les produits dont elle
+s'occupe :
+  code-barres EAN13 scannable + EAN, libellé, adresse (oui/non : produit
+  présent dans gencod_adresses.csv), prix unitaire, quantité manquante
+  (à collecter - collectée), type de manquant.
 Les lignes d'un même EAN sont regroupées, triées par quantité manquante
-décroissante, avec un total par rayon (quantités et CA).
+décroissante, avec un total par personne (quantités et CA).
 
-Le rayon vient de chemin_prepa_ramasse.csv (config Drive) : adresse magasin
-(gencod_adresses.csv) si elle est dans le chemin, sinon nomenclature
-(gencod_nomenclatures.csv, plus long préfixe commun), sinon adresse réserve.
+La répartition vient de la feuille Google Sheets « Manquants - répartition par
+prénom » (colonnes Prénom / Adresses / Nomenclatures), relue à chaque
+génération. L'adresse magasin du produit (M2, gencod_adresses.csv) décide si
+elle est attribuée à quelqu'un ; sinon (sans adresse, allée centrale M1,
+réserve R1, tête de gondole sans prénom…) c'est sa nomenclature
+(gencod_nomenclatures.csv) : le code le plus précis de la feuille l'emporte.
+Les produits des rayons ELDPH (chemin_prepa_ramasse.csv) sans personne sont sur
+une dernière feuille « À ATTRIBUER ». Les prénoms ne sont ni dans le code ni
+dans les logs (dépôt public).
 
 Archives dans MobUDrive_Config/Archives/manquants/ :
   pdf/MM_AAAA/ : manquants_JJ_MM.csv (fichier source tel quel) et
@@ -25,7 +31,7 @@ Archives dans MobUDrive_Config/Archives/manquants/ :
 les logs ; les noms des clients ne sont pas lus.
 
 Usage : python3 manquants.py   (fichier du dossier GITHUB/Manquants, le plus récent s'il y en a plusieurs)
-        python3 manquants.py --local FICHIER [--sortie PDF]   (sans Drive)
+        python3 manquants.py --local FICHIER [--sortie PDF] [--repartition CSV]
 """
 
 import csv
@@ -43,25 +49,14 @@ PREFIXE_SOURCE = "substitutions_shortages_list"
 DOSSIER_GITHUB = "GITHUB"
 DOSSIER_MANQUANTS = "Manquants"
 DOSSIER_ARCHIVE = "manquants"  # MobUDrive_Config/Archives/manquants
+FEUILLE_REPARTITION = "Manquants - répartition par prénom"  # Google Sheets
+A_ATTRIBUER = "À ATTRIBUER"
 SOUS_DOSSIER_PDF = "pdf"  # …/manquants/pdf/MM_AAAA : PDF + fichier source
 SOUS_DOSSIER_PREPARATEURS = "préparateurs"  # …/manquants/préparateurs/MM_AAAA
 
-# Rayons du PDF (lettres de chemin_prepa_ramasse.csv), dans l'ordre d'affichage.
-RAYONS_PDF = {
-    "L": "Épicerie sucrée",
-    "M": "Épicerie salée",
-    "G": "Liquides",
-    "J": "DPH",
-}
-# Libellé des autres lettres (hors PDF).
-NOMS_RAYONS = dict(RAYONS_PDF, **{
-    "A": "Réserve", "B": "Réserve", "C": "Réserve", "D": "Réserve", "E": "Réserve",
-    "F": "Allée transversale ELDPH", "H": "Bazar", "I": "Allée centrale",
-    "K": "Textile", "N": "Lait / œufs / saucisson", "O": "Charcuterie / traiteur LS",
-    "P": "Boucherie / poissonnerie / coupe", "Q": "Ultra-frais / fromage LS",
-    "R": "Fruits", "S": "Légumes", "T": "Surgelés", "U": "Pâtisserie / pain",
-    "V": "Non adressé",
-})
+# Rayons ELDPH (lettres de chemin_prepa_ramasse.csv) : épicerie sucrée, épicerie
+# salée, liquides, DPH. Un produit de ces rayons sans personne est « À ATTRIBUER ».
+RAYONS_ELDPH = "LMGJ"
 SANS_RAYON = "~"
 
 
@@ -110,7 +105,7 @@ def _ean(valeur):
 
 def lire_manquants(chemin):
     """Lit le fichier source. Retourne une liste de dicts par ligne :
-    ean, libelle, promo, prix (texte brut), poids (kg, ligne), a_collecter,
+    ean, libelle, prix (texte brut), poids (kg, ligne), a_collecter,
     collectee, type, preparateur (la colonne Client n'est pas lue)."""
     lignes = lire_lignes(chemin)
     idx = None
@@ -134,7 +129,6 @@ def lire_manquants(chemin):
         resultat.append({
             "ean": ean,
             "libelle": col(ligne, "libellé"),
-            "promo": bool(col(ligne, "promo")),
             "prix": col(ligne, "prix unitaire"),
             "poids": _float(col(ligne, "poids à collecter")),
             "a_collecter": _float(col(ligne, "quantité à collecter")) or 0,
@@ -210,7 +204,7 @@ def prix_unitaire(ligne):
 
 
 # ─────────────────────────────────────────────────────────────────
-# Regroupement par EAN et par rayon
+# Regroupement par EAN
 # ─────────────────────────────────────────────────────────────────
 
 def regrouper(lignes):
@@ -230,10 +224,9 @@ def regrouper(lignes):
         if manque <= 0:
             continue
         p = produits.setdefault(ligne["ean"], {
-            "ean": ligne["ean"], "libelle": ligne["libelle"], "promo": False,
+            "ean": ligne["ean"], "libelle": ligne["libelle"],
             "prix": None, "prix_brut": ligne["prix"], "qte": 0, "types": {},
         })
-        p["promo"] = p["promo"] or ligne["promo"]
         if p["prix"] is None:
             p["prix"] = prix_unitaire(ligne)
         p["qte"] += manque
@@ -245,11 +238,8 @@ def regrouper(lignes):
     return produits
 
 
-def charger_rayons():
+def fonction_rayon(adresses, nomenclatures, rayons_chemin):
     """Retourne une fonction ean -> lettre de rayon (SANS_RAYON si inconnu)."""
-    rayons_chemin = cs.charger_rayons_chemin_prepa()
-    adresses = cs._charger_mapping_gencod_csv("gencod_adresses.csv")
-    nomenclatures = cs.charger_gencod_nomenclatures()
 
     def rayon(ean):
         adresse = adresses.get(ean)
@@ -265,7 +255,7 @@ def charger_rayons():
 
 
 # Produits sans adresse ni nomenclature (« inconnus ») : rayon DPH reconnu
-# au libellé (hygiène, beauté, entretien), sinon ignorés dans le PDF.
+# au libellé (hygiène, beauté, entretien), sinon ignorés.
 _RE_DPH = re.compile(
     r"\b(shampo+ing|apr[eè]s[- ]shampo+ing|gel douche|douche|savon|dentifrice|brosse [àa] dents|"
     r"d[ée]odorant|coloration|rasoirs?|lames|mousse [àa] raser|cr[eè]me (mains|visage|corps)|"
@@ -284,24 +274,122 @@ def rayon_produit(rayon_de, ean, libelle):
     return lettre
 
 
-def par_rayon(produits, rayon_de):
-    """{lettre: [produits triés par quantité manquante décroissante]} pour les
-    rayons du PDF (RAYONS_PDF, dans cet ordre) ; les autres rayons et les
-    produits au rayon inconnu sont écartés."""
-    rayons = {}
+# ─────────────────────────────────────────────────────────────────
+# Répartition par personne
+# ─────────────────────────────────────────────────────────────────
+
+_RE_ADRESSE = re.compile(r"([A-Z]{2})\s*-?\s*(\d+)(?:\s*-\s*(\d+))?$")
+
+
+def lire_adresses(texte):
+    """Lit une cellule « Adresses » : « de AA-1 à 9, AA-13 », « HH-3-1, 2, 3 »,
+    « II-5-1 à 8 », « AA19 »… Un nombre seul reprend le début de l'adresse
+    précédente. Retourne (liste de clés « AA-1 » ou « HH-3-1 », nombre de
+    morceaux non compris)."""
+    cles, erreurs, precedente = [], 0, None
+
+    def adresse(morceau):
+        morceau = morceau.strip()
+        if morceau.isdigit() and precedente:
+            return precedente[:-1] + (int(morceau),)
+        m = _RE_ADRESSE.match(morceau)
+        return (m.group(1),) + tuple(int(x) for x in m.groups()[1:] if x) if m else None
+
+    for morceau in re.split(r"[,;\n]", str(texte or "").upper()):
+        morceau = re.sub(r"^\s*DE\s+|^\s*M2-", "", morceau).strip()
+        if not morceau:
+            continue
+        bornes = re.split(r"\s+[ÀA]\s+", morceau)
+        debut = adresse(bornes[0])
+        precedente = debut or precedente
+        fin = adresse(bornes[-1]) if debut else None
+        if len(bornes) > 2 or not fin or fin[:-1] != debut[:-1] or fin[-1] < debut[-1]:
+            erreurs += 1
+            continue
+        precedente = fin
+        cles += ["-".join(map(str, debut[:-1] + (n,))) for n in range(debut[-1], fin[-1] + 1)]
+    return cles, erreurs
+
+
+def lire_nomenclatures(texte):
+    """Lit une cellule « Nomenclatures » (une famille par ligne, « code nom »).
+    Retourne les codes sans leurs paires de zéros finales (= préfixes)."""
+    prefixes = []
+    for code in re.findall(r"(?m)^\s*(\d{4,18})\b", str(texte or "")):
+        while code.endswith("00") and len(code) % 2 == 0:
+            code = code[:-2]
+        if code:
+            prefixes.append(code)
+    return prefixes
+
+
+def lire_repartition(contenu_csv):
+    """Lit la feuille de répartition exportée en CSV. Retourne
+    {"prenoms": [...], "adresses": {clé: prénom}, "nomenclatures": {préfixe:
+    prénom}}. Les anomalies sont signalées par n° de ligne, sans le prénom."""
+    lignes = list(csv.reader(io.StringIO(contenu_csv)))
+    entetes = [_norm(c) for c in lignes[0]] if lignes else []
+    try:
+        i_prenom, i_adr, i_nom = (entetes.index(h) for h in ("prénom", "adresses", "nomenclatures"))
+    except ValueError:
+        raise ValueError("En-têtes « Prénom » / « Adresses » / « Nomenclatures » introuvables.")
+    rep = {"prenoms": [], "adresses": {}, "nomenclatures": {}}
+    for n, ligne in enumerate(lignes[1:], 2):
+        ligne = ligne + [""] * len(entetes)
+        prenom = ligne[i_prenom].strip()
+        if not prenom:
+            continue
+        if prenom not in rep["prenoms"]:
+            rep["prenoms"].append(prenom)
+        adresses, erreurs = lire_adresses(ligne[i_adr])
+        if erreurs:
+            print(f"  AVERTISSEMENT : {erreurs} adresse(s) non comprise(s) ligne {n} de la répartition.")
+        for genre, cles in (("adresses", adresses),
+                            ("nomenclatures", lire_nomenclatures(ligne[i_nom]))):
+            for cle in cles:
+                if rep[genre].setdefault(cle, prenom) != prenom:
+                    print(f"  AVERTISSEMENT : {cle} (ligne {n}) déjà attribué plus haut dans la répartition.")
+    if not rep["prenoms"]:
+        raise ValueError("Aucun prénom dans la feuille de répartition.")
+    return rep
+
+
+def personne_produit(repartition, adresse, nomenclature):
+    """Prénom de la personne qui s'occupe du produit : adresse M2 (tablette
+    puis allée), sinon nomenclature (plus long préfixe). None si personne."""
+    parts = (adresse or "").split("-")
+    if parts[0] == "M2":
+        for n in (4, 3):
+            prenom = repartition["adresses"].get("-".join(parts[1:n]))
+            if prenom:
+                return prenom
+    code = nomenclature or ""
+    for n in range(len(code), 0, -1):
+        prenom = repartition["nomenclatures"].get(code[:n])
+        if prenom:
+            return prenom
+    return None
+
+
+def par_personne(produits, repartition, adresses, nomenclatures, rayon_de):
+    """{prénom: [produits triés par quantité manquante décroissante]}, dans
+    l'ordre de la feuille, puis A_ATTRIBUER (produits ELDPH sans personne).
+    Les personnes sans manquant et les produits hors ELDPH sont absents.
+    Renseigne p["adresse"] (bool : présent dans gencod_adresses.csv)."""
+    groupes = {}
     for p in produits.values():
-        lettre = rayon_produit(rayon_de, p["ean"], p["libelle"])
-        if lettre in RAYONS_PDF:
-            rayons.setdefault(lettre, []).append(p)
-    for liste in rayons.values():
+        ean = p["ean"]
+        p["adresse"] = bool(adresses.get(ean))
+        prenom = personne_produit(repartition, adresses.get(ean), nomenclatures.get(ean))
+        if not prenom:
+            if rayon_produit(rayon_de, ean, p["libelle"]) not in RAYONS_ELDPH:
+                continue
+            prenom = A_ATTRIBUER
+        groupes.setdefault(prenom, []).append(p)
+    for liste in groupes.values():
         liste.sort(key=lambda p: (-p["qte"], p["libelle"]))
-    return {l: rayons[l] for l in RAYONS_PDF if l in rayons}
-
-
-def nom_rayon(lettre):
-    if lettre == SANS_RAYON:
-        return "Rayon inconnu"
-    return NOMS_RAYONS.get(lettre, "Autre rayon")
+    ordre = repartition["prenoms"] + [A_ATTRIBUER]
+    return {n: groupes[n] for n in ordre if n in groupes}
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -349,12 +437,13 @@ def _qte(v):
     return str(int(v)) if float(v).is_integer() else f"{v:g}".replace(".", ",")
 
 
-def generer_pdf(rayons, titre, chemin_pdf):
+def generer_pdf(groupes, titre, chemin_pdf):
+    """Une feuille (ou plus) par groupe {prénom: [produits]}."""
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
     from reportlab.lib.units import mm
-    from reportlab.platypus import (CondPageBreak, Paragraph, SimpleDocTemplate,
+    from reportlab.platypus import (PageBreak, Paragraph, SimpleDocTemplate,
                                     Spacer, Table, TableStyle)
     from reportlab.graphics.barcode import createBarcodeDrawing
 
@@ -367,8 +456,8 @@ def generer_pdf(rayons, titre, chemin_pdf):
     tiny_c = ParagraphStyle("tiny_c", fontSize=7, leading=8, alignment=1)
     entete = ParagraphStyle("entete", fontSize=8, leading=10, alignment=1,
                             textColor=colors.white, fontName="Helvetica-Bold")
-    titre_rayon = ParagraphStyle("rayon", parent=styles["Heading2"], textColor=BLEU,
-                                 spaceBefore=4, spaceAfter=3)
+    titre_groupe = ParagraphStyle("groupe", parent=styles["Heading2"], textColor=BLEU,
+                                  spaceBefore=4, spaceAfter=3)
     qte_s = ParagraphStyle("qte", fontSize=11, leading=13, alignment=1,
                            fontName="Helvetica-Bold")
 
@@ -397,12 +486,16 @@ def generer_pdf(rayons, titre, chemin_pdf):
             return next(iter(types))
         return "<br/>".join(f"{t} : {_qte(q)}" for t, q in sorted(types.items()))
 
-    elements = [Paragraph(titre, styles["Title"]), Spacer(1, 3 * mm)]
-    if not rayons:
+    elements = []
+    if not groupes:
+        elements.append(Paragraph(titre, styles["Title"]))
         elements.append(Paragraph("Aucun manquant dans les rayons ELDPH.", styles["Normal"]))
-    for lettre, produits in rayons.items():
+    for nom, produits in groupes.items():
+        if elements:
+            elements.append(PageBreak())
+        elements += [Paragraph(titre, styles["Title"]), Spacer(1, 3 * mm)]
         donnees = [[Paragraph(t, entete) for t in
-                    ("Code-barres", "Libellé", "Promo", "Prix", "Qté", "Type")]]
+                    ("Code-barres", "Libellé", "Adresse", "Prix", "Qté", "Type")]]
         style = TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), BLEU),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
@@ -423,7 +516,7 @@ def generer_pdf(rayons, titre, chemin_pdf):
             donnees.append([
                 cellule_code_barres(p["ean"]),
                 Paragraph(html.escape(p["libelle"]), petit),
-                Paragraph("Oui" if p["promo"] else "Non", petit_c),
+                Paragraph("Oui" if p["adresse"] else "Non", petit_c),
                 Paragraph(prix_txt, petit_c),
                 Paragraph(_qte(p["qte"]), qte_s),
                 Paragraph(texte_types(p["types"]), petit_c),
@@ -435,16 +528,13 @@ def generer_pdf(rayons, titre, chemin_pdf):
         n = len(donnees)
         donnees.append([Paragraph(total, petit), "", "", "", "", ""])
         style.add("SPAN", (0, n), (-1, n))
+        style.add("NOSPLIT", (0, n - 1), (-1, n))  # pas de total seul en haut de page
         style.add("BACKGROUND", (0, n), (-1, n), TOTAL_FOND)
 
         tableau = Table(donnees, colWidths=largeurs, repeatRows=1)
         tableau.setStyle(style)
-        # Rayons à la suite : saut de page seulement s'il ne reste pas la
-        # place du titre, de l'en-tête et de deux lignes.
-        elements.append(CondPageBreak(45 * mm))
-        elements.append(Paragraph(nom_rayon(lettre), titre_rayon))
+        elements.append(Paragraph(html.escape(nom), titre_groupe))
         elements.append(tableau)
-        elements.append(Spacer(1, 4 * mm))
 
     doc = SimpleDocTemplate(chemin_pdf, pagesize=A4, topMargin=8 * mm,
                             bottomMargin=10 * mm, leftMargin=8 * mm, rightMargin=8 * mm,
@@ -459,17 +549,21 @@ def _jour_source(nom_source):
     return m.groups() if m else None
 
 
-def construire(chemin_source, chemin_pdf, rayon_de, chemin_csv=None):
+def construire(chemin_source, chemin_pdf, repartition, chemin_csv=None):
     """Génère le PDF (et le CSV préparateurs si chemin_csv)."""
+    adresses = cs._charger_mapping_gencod_csv("gencod_adresses.csv")
+    nomenclatures = cs.charger_gencod_nomenclatures()
+    rayon_de = fonction_rayon(adresses, nomenclatures, cs.charger_rayons_chemin_prepa())
     jour = _jour_source(os.path.basename(chemin_source))
     lignes = lire_manquants(chemin_source)
     confidentiel.masquer(*{l["preparateur"] for l in lignes if l["preparateur"]})
     produits = regrouper(lignes)
-    rayons = par_rayon(produits, rayon_de)
+    groupes = par_personne(produits, repartition, adresses, nomenclatures, rayon_de)
     titre = f"Manquants du {jour[2]}/{jour[1]}/{jour[0]}" if jour else "Manquants"
-    generer_pdf(rayons, titre, chemin_pdf)
-    print(f"  {sum(len(v) for v in rayons.values())} produit(s) manquant(s) ELDPH "
-          f"sur {len(produits)} → {os.path.basename(chemin_pdf)}")
+    generer_pdf(groupes, titre, chemin_pdf)
+    print(f"  {sum(len(v) for v in groupes.values())} produit(s) manquant(s) ELDPH "
+          f"sur {len(produits)}, dont {len(groupes.get(A_ATTRIBUER, []))} à attribuer "
+          f"→ {os.path.basename(chemin_pdf)}")
     if chemin_csv:
         ecrire_csv(lignes_preparateurs(lignes), chemin_csv)
     return chemin_pdf
@@ -486,6 +580,23 @@ def _sous_dossier(svc, parent_id, nom):
         fields="files(id)").execute()
     files = res.get("files", [])
     return files[0]["id"] if files else None
+
+
+def charger_repartition(svc):
+    """Lit la feuille Google Sheets FEUILLE_REPARTITION (1er onglet). None si
+    elle est introuvable."""
+    fichiers = svc.files().list(
+        q=(f"name='{FEUILLE_REPARTITION}' and 'me' in owners "
+           f"and mimeType='application/vnd.google-apps.spreadsheet' and trashed=false"),
+        orderBy="modifiedTime desc", fields="files(id)").execute().get("files", [])
+    if not fichiers:
+        print(f"ERREUR : feuille Google Sheets « {FEUILLE_REPARTITION} » introuvable.")
+        return None
+    confidentiel.masquer(fichiers[0]["id"])
+    contenu = svc.files().export(fileId=fichiers[0]["id"], mimeType="text/csv").execute()
+    repartition = lire_repartition(contenu.decode("utf-8-sig"))
+    confidentiel.masquer(*repartition["prenoms"])
+    return repartition
 
 
 def nom_pdf(nom_source):
@@ -540,7 +651,9 @@ def main_drive():
         return 1
 
     print(f"Traitement de {source['name']}")
-    rayon_de = charger_rayons()
+    repartition = charger_repartition(svc)
+    if not repartition:
+        return 1
     os.makedirs(cs.WORK_DIR, exist_ok=True)
     local = os.path.join(cs.WORK_DIR, source["name"])
     with open(local, "wb") as fh:
@@ -553,7 +666,7 @@ def main_drive():
     a, m, j = _jour_source(source["name"]) or (None, None, None)
     nom_csv = f"manquants_preparateurs_{j}_{m}.csv" if j else None
     chemin_csv = os.path.join(cs.WORK_DIR, nom_csv) if nom_csv else None
-    chemin_pdf = construire(local, os.path.join(cs.WORK_DIR, nom_sortie), rayon_de, chemin_csv)
+    chemin_pdf = construire(local, os.path.join(cs.WORK_DIR, nom_sortie), repartition, chemin_csv)
     _deposer(svc, chemin_pdf, dossier_id, nom_sortie, "application/pdf")
     print(f"  {nom_sortie} déposé dans {DOSSIER_GITHUB}/{DOSSIER_MANQUANTS}.")
 
@@ -602,7 +715,15 @@ def main():
         sortie = option("--sortie") or os.path.join(os.path.dirname(source) or ".",
                                                       nom_pdf(os.path.basename(source)))
         csv_sortie = os.path.splitext(sortie)[0] + "_preparateurs.csv"
-        construire(source, sortie, charger_rayons(), csv_sortie)
+        if option("--repartition"):
+            with open(option("--repartition"), encoding="utf-8-sig", newline="") as f:
+                repartition = lire_repartition(f.read())
+        else:
+            svc = cs._get_drive_service()
+            repartition = svc and charger_repartition(svc)
+        if not repartition:
+            return 1
+        construire(source, sortie, repartition, csv_sortie)
         return 0
     return main_drive()
 

@@ -538,7 +538,7 @@ const PAGE = `<!doctype html>
     <!--carte:manquants-->
     <section class="card">
       <h2>Manquants</h2>
-      <p class="hint">PDF par rayon (ELDPH) des ruptures et substitutions du fichier déposé
+      <p class="hint">PDF par personne des ruptures et substitutions du fichier déposé
         dans GITHUB &gt; Manquants.</p>
       <form data-workflow="manquants">
         <div class="fields">

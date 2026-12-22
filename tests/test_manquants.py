@@ -19,8 +19,12 @@ LIGNES = [
     "A3;Z;Non;À retirer;16h00;3000000000031;Complet;;Non;€1.00;PREP UN;2;2;;;Rupture;;;;;",
     "A3;Z;Non;À retirer;16h00;3000000000048;Cookie x3;;Non;€13.34/kg;PREP UN;1;0;;;Rupture;;;;1;",
 ]
-RAYONS = {"3000000000017": "L", "3000000000024": "J", "2000000000008": "P",
-          "3000000000048": m.SANS_RAYON}
+REPARTITION = (
+    "Prénom,Adresses,Nomenclatures\r\n"
+    'ANNA,"de AA-1 à 3, AA13, HH-3-1, 2","0105012500 CONFITURES\n010502000000000000 SUCRÉ"\r\n'
+    'BRUNO,"HH-3-3 à 5, HH-4","010501251500000000 CONFITURES (partie)"\r\n'
+    "CLARA,BB-1,\r\n"
+    ",,\r\n")
 
 
 class TestManquants(unittest.TestCase):
@@ -38,21 +42,62 @@ class TestManquants(unittest.TestCase):
         self.assertEqual(a["types"], {"Substitution": 2, "Rupture": 1})
         self.assertAlmostEqual(a["prix"], 2.0)
         b = produits["3000000000024"]  # « &amp; » ne décale plus les colonnes
-        self.assertTrue(b["promo"])
         self.assertEqual(b["qte"], 2)
         self.assertEqual(b["libelle"], "Produit B Natur'&Oui 85g")
         self.assertAlmostEqual(produits["2000000000008"]["prix"], 10.0)
         self.assertNotIn("3000000000031", produits)  # tout collecté
         self.assertIsNone(produits["3000000000048"]["prix"])
 
-    def test_rayons_eldph_seulement(self):
+    def test_lire_adresses(self):
+        lire = lambda t: m.lire_adresses(t)[0]
+        self.assertEqual(lire("de AA-1 à 3, AA-13, AA19"), ["AA-1", "AA-2", "AA-3", "AA-13", "AA-19"])
+        self.assertEqual(lire("HH-4, HH-3-1, 2, 3, MM-1-1, 2"),
+                         ["HH-4", "HH-3-1", "HH-3-2", "HH-3-3", "MM-1-1", "MM-1-2"])
+        self.assertEqual(lire("II-5-1 à 3, II-6"), ["II-5-1", "II-5-2", "II-5-3", "II-6"])
+        self.assertEqual(m.lire_adresses("AA-1, n'importe quoi, AA-3"), (["AA-1", "AA-3"], 1))
+
+    def test_personne_produit(self):
+        rep = m.lire_repartition(REPARTITION)
+        self.assertEqual(rep["prenoms"], ["ANNA", "BRUNO", "CLARA"])
+        qui = lambda a, n=None: m.personne_produit(rep, a, n)
+        self.assertEqual(qui("M2-AA-13-11"), "ANNA")
+        self.assertEqual(qui("M2-HH-3-2"), "ANNA")
+        self.assertEqual(qui("M2-HH-3-4"), "BRUNO")
+        # L'adresse attribuée prime sur la nomenclature.
+        self.assertEqual(qui("M2-BB-1-9", "010501251505050505"), "CLARA")
+        # Allée centrale, réserve, sans adresse, tête de gondole : nomenclature,
+        # code le plus précis d'abord.
+        for adresse in (None, "M1-PP-2-1", "R1-AA-1-3", "M2-HH-9-4"):
+            self.assertEqual(qui(adresse, "010501250505050505"), "ANNA")
+            self.assertEqual(qui(adresse, "010501251505050505"), "BRUNO")
+            self.assertIsNone(qui(adresse, "022529000000000000"))
+        self.assertIsNone(qui("M2-HH-3-9"))
+
+    def test_repartition_invalide(self):
+        with self.assertRaises(ValueError):
+            m.lire_repartition("a,b\r\n1,2\r\n")
+        with self.assertRaises(ValueError):
+            m.lire_repartition("Prénom,Adresses,Nomenclatures\r\n,,\r\n")
+
+    def _groupes(self):
         produits = m.regrouper(m.lire_manquants(self._fichier()))
-        rayons = m.par_rayon(produits, RAYONS.get)
-        # Ordre ELDPH (épicerie sucrée, salée, liquides, DPH) ; la boucherie (P)
-        # et le rayon inconnu n'apparaissent pas.
-        self.assertEqual(list(rayons), ["L", "J"])
-        self.assertEqual(m.nom_rayon("L"), "Épicerie sucrée")
-        self.assertNotIn("L", m.nom_rayon("J"))
+        rayons = {"3000000000024": "J", "2000000000008": "P"}
+        return m.par_personne(
+            produits, m.lire_repartition(REPARTITION),
+            {"3000000000017": "M2-HH-4-1", "2000000000008": "M2-KK-1-1"},
+            {"3000000000048": "010502100505050505"},
+            lambda e: rayons.get(e, m.SANS_RAYON))
+
+    def test_par_personne(self):
+        groupes = self._groupes()
+        # Ordre de la feuille, sans les personnes sans manquant ; boucherie
+        # écartée ; ELDPH sans personne à la fin.
+        self.assertEqual({k: [p["ean"] for p in v] for k, v in groupes.items()},
+                         {"ANNA": ["3000000000048"], "BRUNO": ["3000000000017"],
+                          m.A_ATTRIBUER: ["3000000000024"]})
+        self.assertEqual(list(groupes), ["ANNA", "BRUNO", m.A_ATTRIBUER])
+        self.assertTrue(groupes["BRUNO"][0]["adresse"])
+        self.assertFalse(groupes["ANNA"][0]["adresse"])
 
     def test_preparateurs(self):
         lignes = m.lignes_preparateurs(m.lire_manquants(self._fichier()))
@@ -85,7 +130,7 @@ class TestManquants(unittest.TestCase):
         self.assertAlmostEqual(m.prix_unitaire(ligne("Mascara noir", "€12.50")), 12.5)
 
     def test_prix_du_substituant(self):
-        base = {"promo": False, "poids": None, "type": "Substitution", "preparateur": "P",
+        base = {"poids": None, "type": "Substitution", "preparateur": "P",
                 "a_collecter": 1, "collectee": 0, "ean_subst": "", "libelle_subst": "",
                 "prix_subst": None}
         lignes = [dict(base, ean="1", libelle="FRUITY PANDI", prix="€10.45/kg",
@@ -109,10 +154,11 @@ class TestManquants(unittest.TestCase):
         self.assertEqual(m.rayon_produit(lambda e: "L", "1", "Shampooing"), "L")
 
     def test_pdf(self):
-        produits = m.regrouper(m.lire_manquants(self._fichier()))
         sortie = tempfile.NamedTemporaryFile(suffix=".pdf", delete=False).name
         self.addCleanup(os.unlink, sortie)
-        m.generer_pdf(m.par_rayon(produits, lambda e: "M"), "Manquants", sortie)
+        m.generer_pdf(self._groupes(), "Manquants", sortie)
+        self.assertGreater(os.path.getsize(sortie), 1000)
+        m.generer_pdf({}, "Manquants", sortie)
         self.assertGreater(os.path.getsize(sortie), 1000)
 
 
