@@ -22,6 +22,12 @@ class_name = "Debounce"
 tag = "v1"
 new_sqlite_classes = ["Debounce"]
 
+# Bucket des visuels produits (servi par le worker « visuels ») : le téléphone
+# y ajoute les visuels manquants par /visuel/<gencod>.png.
+[[r2_buckets]]
+binding = "VISUELS"
+bucket_name = "visuels"
+
 # Secrets (jamais en clair ici) :
 #   GH_TOKEN      token GitHub autorisé à lancer les workflows du dépôt
 #   PUBSUB_TOKEN  jeton secret présent dans l'URL de l'abonnement Pub/Sub,

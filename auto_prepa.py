@@ -37,6 +37,7 @@ import livraison_drive
 import moteur_ombre
 import prepa_drive_degrade
 import verif_avoirs
+import visuels_coursesu
 
 _BASE = os.path.dirname(os.path.abspath(__file__))
 WORK_DIR  = os.environ.get("WORK_DIR",  os.path.join(_BASE, "v 4.0.0"))
@@ -3160,6 +3161,10 @@ def _traiter_commande_pdf(drive_svc, gmail_svc, sheets_svc, pdf, dossier_jj_mm, 
     pdf_work = os.path.join(WORK_DIR, pdf)
     if os.path.exists(pdf_work):
         os.remove(pdf_work)
+
+    # Telephone uniquement : visuels manquants pris sur Courses U, dans un
+    # processus a part (cf. visuels_coursesu.py).
+    visuels_coursesu.demander(order_num, lignes)
 
     return "processed", shopopop_token, shopopop_drive_id, shopopop_connecte
 

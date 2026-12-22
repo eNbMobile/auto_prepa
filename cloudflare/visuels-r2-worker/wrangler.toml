@@ -1,6 +1,7 @@
 # Visuels produits servis depuis le bucket R2 « visuels » :
 # https://visuels.coopu.workers.dev/<gencod>.png
-# Ajout de visuels : tableau de bord Cloudflare > R2 > visuels > Upload.
+# Ajout de visuels : automatique par le téléphone (visuels_coursesu.py), ou
+# tableau de bord Cloudflare > R2 > visuels > Upload.
 name = "visuels"
 main = "src/index.js"
 compatibility_date = "2024-11-01"
