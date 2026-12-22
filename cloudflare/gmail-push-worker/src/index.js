@@ -358,6 +358,18 @@ export default {
       return new Response(null, { status: ok ? 204 : 502 });
     }
 
+    // Même secours pour la carte « Déplacer commandes » : le téléphone repasse
+    // à GitHub les commandes qu'il n'a pas pu déplacer.
+    if (url.pathname === '/secours-deplacement') {
+      if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
+      let corps = {};
+      try { corps = await request.json(); } catch {}
+      if (!corps || !corps.inputs || !corps.inputs.numeros) return new Response('Bad request', { status: 400 });
+      const ok = await lancer(env, 'deplacer_commandes.yml', corps.inputs);
+      console.log(`déplacement repassé par le téléphone → GitHub : ${ok ? 'ok' : 'échec'}`);
+      return new Response(null, { status: ok ? 204 : 502 });
+    }
+
     // Battement du téléphone (une fois par minute) : prouve qu'il est en service.
     if (url.pathname === '/battement') {
       if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });

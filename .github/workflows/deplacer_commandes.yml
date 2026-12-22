@@ -1,5 +1,8 @@
 name: Deplacer commandes
 
+# Secours : la carte « Déplacer commandes » du tableau de bord s'exécute
+# d'abord sur le téléphone (relais_telephone.py).
+
 # Inscrit la demande de déplacement d'un ou plusieurs BonDeCommande_NUMERO.pdf
 # d'un jour à un autre (client qui n'est pas venu / commande décalée). Par
 # défaut, le déplacement n'est pas fait tout de suite : il est effectué ce

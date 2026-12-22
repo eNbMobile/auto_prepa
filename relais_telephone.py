@@ -16,7 +16,10 @@ workflow_dispatch) avant de passer par GitHub. Ce service :
     3 min, le worker passe directement par GitHub ;
   - exécute aussi l'assemblage et le retrait d'anticipation qu'aut_prep lui
     confie (dossier ANTICIPATION_LOCALE), un à la fois, et les repasse à
-    GitHub (repository_dispatch) en cas d'échec.
+    GitHub (repository_dispatch) en cas d'échec ;
+  - exécute les demandes de la carte « Déplacer commandes » du tableau de bord
+    (POST /deplacer, mêmes paramètres que deplacer_commandes.yml), et repasse
+    à ce workflow les seules commandes qui n'ont pas abouti.
 
 Configuration (variables d'environnement, chargées depuis ~/.auto_prepa.env
 par telephone/lancer.sh) : GOOGLE_TOKEN_JSON, DRIVE_CONFIG_FOLDER_ID, GH_PAT,
@@ -29,6 +32,7 @@ import hmac
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -52,6 +56,8 @@ SCRIPTS_ANTICIPATION = {
     "anticipation_assemble": "assembler_anticipation.py",
     "anticipation_retirer": "retirer_anticipation.py",
 }
+DOSSIER_DEPLACEMENTS = os.path.join(DOSSIER_ETAT, "deplacements")
+DUREE_MAX_DEPLACEMENT_S = 10 * 60   # timeout-minutes de deplacer_commandes.yml
 DUREE_MAX_ANTICIPATION_S = 10 * 60  # timeout-minutes des workflows d'anticipation
 DUREE_MAX_RUN_S = 15 * 60          # timeout-minutes du job GitHub
 INTERVALLE_BATTEMENT_S = 60
@@ -490,6 +496,98 @@ def boucle_anticipation(arret):
         arret.wait(2)
 
 
+# ── Déplacer commandes (carte du tableau de bord) ───────────────────────────
+
+# Ligne affichée par deplacer_commande.py pour chaque commande aboutie.
+_RE_COMMANDE_OK = re.compile(r"\s*OK\s+BonDeCommande_(\d+)\.pdf")
+
+
+def deposer_deplacement(demande):
+    """Inscrit la demande dans la file sur disque (gardée si le relais
+    redémarre avant de l'avoir traitée)."""
+    os.makedirs(DOSSIER_DEPLACEMENTS, exist_ok=True)
+    chemin = os.path.join(DOSSIER_DEPLACEMENTS, f"{time.time_ns()}.json")
+    with open(chemin + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(demande, f)
+    os.replace(chemin + ".tmp", chemin)
+
+
+def deplacement_sur_github(inputs):
+    """Secours : deplacer_commandes.yml, par le worker (son jeton GitHub),
+    sinon directement avec GH_PAT."""
+    essais = (
+        ("worker", url_worker("/secours-deplacement"), {"inputs": inputs}, None),
+        ("direct", f"https://api.github.com/repos/{DEPOT}/actions/workflows/deplacer_commandes.yml/dispatches",
+         {"ref": "main", "inputs": inputs},
+         {"Authorization": f"Bearer {os.environ.get('GH_PAT', '')}",
+          "Accept": "application/vnd.github+json"}),
+    )
+    for nom, url, corps, entetes in essais:
+        try:
+            reponse = _post(url, corps, entetes)
+            journal(f"déplacement repassé à GitHub ({nom}) : HTTP {reponse.status}")
+            return True
+        except urllib.error.HTTPError as e:
+            journal(f"déplacement non repassé à GitHub ({nom}, HTTP {e.code})")
+        except Exception as e:
+            journal(f"déplacement non repassé à GitHub ({nom}, {type(e).__name__})")
+    return False
+
+
+def executer_deplacement(chemin):
+    """Exécute une demande comme deplacer_commandes.yml. Elle est retirée de
+    la file avant d'être lancée, et seules les commandes non abouties sont
+    repassées à GitHub : rejouer un « lendemain de la commande » forcé
+    décalerait la commande d'un jour de plus."""
+    try:
+        with open(chemin, encoding="utf-8") as f:
+            inputs = json.load(f)
+        numeros = re.findall(r"\d{6,}", inputs["numeros"])
+        args = ["--numeros", " ".join(numeros), "--jour", str(inputs.get("jour") or ""),
+                "--date", str(inputs.get("date") or "")]
+        args += [f"--{option}" for option in ("forcer", "supprimer") if inputs.get(option) == "true"]
+    except Exception as e:
+        journal(f"demande de déplacement illisible ({type(e).__name__}) : ignorée")
+        os.remove(chemin)
+        return
+    os.remove(chemin)
+    aboutis = set()
+
+    def sur_ligne(ligne):
+        m = _RE_COMMANDE_OK.match(ligne)
+        if m:
+            aboutis.add(m.group(1))
+
+    work_dir = tempfile.mkdtemp(prefix="aut_prep_deplacer_")
+    env = {**os.environ, "WORK_DIR": work_dir, "PYTHONUNBUFFERED": "1"}
+    debut = time.time()
+    try:
+        with open(fichier_log("-deplacement"), "w") as log:
+            code = lancer_horodate(
+                [sys.executable, os.path.join(ICI, "deplacer_commande.py"), *args],
+                log, debut, DUREE_MAX_DEPLACEMENT_S, sur_ligne, cwd=ICI, env=env)
+    except Exception as e:
+        code = type(e).__name__
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+    journal(f"déplacement terminé : code {code} en {round(time.time() - debut)} s")
+    restants = [n for n in numeros if n not in aboutis]
+    if code != 0 and restants:
+        deplacement_sur_github({**inputs, "numeros": " ".join(restants)})
+
+
+def boucle_deplacements(arret):
+    os.makedirs(DOSSIER_DEPLACEMENTS, exist_ok=True)
+    while not arret.is_set():
+        try:
+            for nom in sorted(os.listdir(DOSSIER_DEPLACEMENTS)):
+                if nom.endswith(".json"):
+                    executer_deplacement(os.path.join(DOSSIER_DEPLACEMENTS, nom))
+        except Exception as e:
+            journal(f"erreur inattendue (déplacement, {type(e).__name__})")
+        arret.wait(1)
+
+
 # ── Serveur HTTP ─────────────────────────────────────────────────────────────
 
 def jeton_valide(entete, attendu):
@@ -512,7 +610,7 @@ def creer_gestionnaire(file_runs):
             self._repondre(200 if self.path == "/sante" else 404)
 
         def do_POST(self):
-            if self.path != "/lancer":
+            if self.path not in ("/lancer", "/deplacer"):
                 return self._repondre(404)
             if not jeton_valide(self.headers.get("Authorization"), os.environ.get("TELEPHONE_TOKEN", "")):
                 return self._repondre(403)
@@ -521,6 +619,11 @@ def creer_gestionnaire(file_runs):
                 demande = json.loads(self.rfile.read(longueur) or b"{}")
             except ValueError:
                 return self._repondre(400)
+            if self.path == "/deplacer":
+                if not isinstance(demande, dict) or not re.search(r"\d{6,}", str(demande.get("numeros") or "")):
+                    return self._repondre(400)
+                deposer_deplacement(demande)
+                return self._repondre(202)
             # Un run déjà en file couvrira aussi celui-ci (il relit toute la
             # boîte Gmail) : inutile d'en empiler plusieurs.
             if file_runs.empty():
@@ -556,6 +659,7 @@ def main():
     threading.Thread(target=boucle_battement, args=(arret,), daemon=True).start()
     threading.Thread(target=boucle_runs, args=(file_runs, arret), daemon=True).start()
     threading.Thread(target=boucle_anticipation, args=(arret,), daemon=True).start()
+    threading.Thread(target=boucle_deplacements, args=(arret,), daemon=True).start()
     serveur = ThreadingHTTPServer(("127.0.0.1", PORT), creer_gestionnaire(file_runs))
     journal(f"relais prêt sur le port {PORT}")
     try:

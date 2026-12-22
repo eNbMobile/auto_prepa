@@ -10,6 +10,7 @@ name: Deployer tableau de bord Cloudflare
 # Facultatif :
 #   WF_GH_TOKEN            s'il est défini, (ré)installé comme secret GH_TOKEN
 #                          des workers (sinon celui déjà en place est gardé)
+#   TELEPHONE_VPC_ID, TELEPHONE_TOKEN  relais du téléphone (telephone/README.md)
 #   GMAIL_PUSH_TOKEN       jeton de l'URL de l'abonnement Pub/Sub, installé
 #                          comme secret PUBSUB_TOKEN du worker « gmailpush »
 #
@@ -38,8 +39,6 @@ jobs:
   deployer:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      AVEC_GH_TOKEN: ${{ secrets.WF_GH_TOKEN != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -49,35 +48,33 @@ jobs:
       - name: Récupérer le code
         uses: actions/checkout@v4
 
-      - name: Vérifier les secrets Cloudflare
+      - name: Déployer le worker et ses secrets
         env:
-          CF_TOKEN:   ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN:  ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GH_TOKEN:              ${{ secrets.WF_GH_TOKEN }}
+          TELEPHONE_VPC_ID:      ${{ secrets.TELEPHONE_VPC_ID }}
+          RELAIS_TOKEN:          ${{ secrets.TELEPHONE_TOKEN }}
+        working-directory: cloudflare/${{ matrix.dossier }}
         run: |
-          if [ -z "$CF_TOKEN" ] || [ -z "$CF_ACCOUNT" ]; then
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "::error::Secrets CLOUDFLARE_API_TOKEN et/ou CLOUDFLARE_ACCOUNT_ID absents du dépôt : déploiement impossible."
             exit 1
           fi
-
-      - name: Déployer (avec secret GH_TOKEN)
-        if: env.AVEC_GH_TOKEN == 'true'
-        uses: cloudflare/wrangler-action@v3
-        env:
-          GH_TOKEN: ${{ secrets.WF_GH_TOKEN }}
-        with:
-          apiToken:  ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          workingDirectory: cloudflare/${{ matrix.dossier }}
-          secrets: |
-            GH_TOKEN
-
-      - name: Déployer
-        if: env.AVEC_GH_TOKEN != 'true'
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken:  ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          workingDirectory: cloudflare/${{ matrix.dossier }}
+          # Téléphone (carte « Déplacer commandes ») : même binding Workers VPC
+          # que gmailpush. Sans ce secret, la carte passe par GitHub Actions.
+          WRANGLER=wrangler@3.114.0
+          if [ -n "$TELEPHONE_VPC_ID" ]; then
+            printf '\n[[vpc_services]]\nbinding = "TELEPHONE"\nservice_id = "%s"\n' "$TELEPHONE_VPC_ID" >> wrangler.toml
+            WRANGLER=wrangler@4
+          fi
+          npx --yes $WRANGLER deploy
+          if [ -n "$GH_TOKEN" ]; then
+            printf '%s' "$GH_TOKEN" | npx --yes $WRANGLER secret put GH_TOKEN
+          fi
+          if [ -n "$RELAIS_TOKEN" ]; then
+            printf '%s' "$RELAIS_TOKEN" | npx --yes $WRANGLER secret put RELAIS_TOKEN
+          fi
 
   gmailpush:
     runs-on: ubuntu-latest

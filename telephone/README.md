@@ -56,6 +56,14 @@ L'assemblage et le retrait d'anticipation déclenchés par un run du téléphone
 tournent aussi sur le téléphone (file `~/.auto_prepa/anticipation/`) ; en cas
 d'échec, ils sont repassés aux workflows GitHub correspondants.
 
+La carte **Déplacer commandes** du tableau de bord (`wf` / `wf2`) s'exécute
+aussi sur le téléphone (file `~/.auto_prepa/deplacements/`) ; s'il ne répond
+pas, ou pour les commandes en erreur, `deplacer_commandes.yml` prend le relais
+sur GitHub. Le déplacement effectif du soir reste dans `routine_soir.yml`.
+
+Après une modification de `relais_telephone.py`, relancer le relais :
+`git -C ~/auto_prepa pull --ff-only && ~/.termux/boot/auto_prepa.sh`.
+
 À la fin de chaque commande, les visuels absents du bucket R2 « visuels » sont
 cherchés sur Courses U et ajoutés par le worker `gmailpush`
 (`visuels_coursesu.py`, téléphone uniquement, en tâche de fond). Si le site
@@ -63,5 +71,5 @@ refuse l'accès, nouvel essai 6 h plus tard au plus tôt. Journal :
 `~/.auto_prepa/visuels/visuels.log`.
 
 Journaux : `~/.auto_prepa/relais.log` (service) et `~/.auto_prepa/logs/`
-(un fichier par run, `-anticipation` pour l'anticipation, gardés sur le
+(un fichier par run, `-anticipation` pour l'anticipation, `-deplacement` pour les déplacements, gardés sur le
 téléphone uniquement).
