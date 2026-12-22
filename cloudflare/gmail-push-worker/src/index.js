@@ -259,6 +259,8 @@ function debounce(env) {
   return env.DEBOUNCE.get(id);
 }
 
+const TAILLE_MAX_VISUEL = 2 * 1024 * 1024; // un visuel de 400 px fait 100 à 200 Ko
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -361,6 +363,30 @@ export default {
       if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
       await debounce(env).fetch('https://debounce/battement', { method: 'POST' });
       return new Response(null, { status: 204 });
+    }
+
+    // Visuels produits manquants, envoyés par le téléphone (visuels_coursesu.py) :
+    // HEAD = déjà dans le bucket ? PUT = ajout, sans jamais remplacer l'existant.
+    const visuel = url.pathname.match(/^\/visuel\/(\d{8,14}\.png)$/);
+    if (visuel) {
+      const cle = visuel[1];
+      if (request.method !== 'HEAD' && request.method !== 'PUT') {
+        return new Response('Method not allowed', { status: 405 });
+      }
+      const present = await env.VISUELS.head(cle);
+      if (request.method === 'HEAD') return new Response(null, { status: present ? 200 : 404 });
+      if (present) return new Response(null, { status: 204 });
+      if (Number(request.headers.get('content-length') || 0) > TAILLE_MAX_VISUEL) {
+        return new Response('Too large', { status: 413 });
+      }
+      const image = await request.arrayBuffer();
+      const signature = [...new Uint8Array(image.slice(0, 4))].join();
+      if (image.byteLength > TAILLE_MAX_VISUEL || signature !== '137,80,78,71') {
+        return new Response('Bad request', { status: 400 });
+      }
+      await env.VISUELS.put(cle, image, { httpMetadata: { contentType: 'image/png' } });
+      console.log(`visuel ajouté : ${cle}`);
+      return new Response(null, { status: 201 });
     }
 
     return new Response('Not found', { status: 404 });
