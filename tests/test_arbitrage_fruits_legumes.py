@@ -28,6 +28,11 @@ class TestClassification(unittest.TestCase):
         self.assertIsNone(categorie)
         self.assertIn("pays", raison)
 
+    def test_pays_bas_avec_ou_sans_tiret(self):
+        for pays in ("PAYS BAS", "PAYS-BAS"):
+            self.assertEqual(afl.classifier_fruit_legume(
+                f"Groseille - Barquette 125g, {pays}"), ("fruit", None))
+
     def test_ambigu_fruit_et_legume_doute(self):
         categorie, raison = afl.classifier_fruit_legume("MELANGE POMMES CAROTTES FRANCE")
         self.assertIsNone(categorie)
