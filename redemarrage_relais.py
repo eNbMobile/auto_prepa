@@ -23,10 +23,16 @@ import sys
 import threading
 import time
 
+import journal_runs
+
 ICI = os.path.dirname(os.path.abspath(__file__))
-FICHIER = os.path.join(ICI, "relais_telephone.py")
+# Modules gardés en mémoire par le relais.
+FICHIERS = [os.path.join(ICI, n) for n in
+            ("relais_telephone.py", "journal_runs.py", "jours_fermes.py", "redemarrage_relais.py")]
 DOSSIER_ETAT = os.path.expanduser("~/.auto_prepa")
-FILES = ("anticipation", "deplacements", "controles")
+FILES = ("anticipation", "deplacements", "controles", "taches/routine_soir",
+         "taches/ajouter_nomenclature", "taches/calculer_stocks_insuffisants",
+         "taches/cumul_ventes_semaine", "taches/manquants")
 # Plus long que les appels réseau de fin de tâche (secours GitHub : 2 × 15 s),
 # invisibles dans la liste des processus.
 CALME_S = 45
@@ -34,8 +40,11 @@ INTERVALLE_S = 3
 
 
 def empreinte():
-    with open(FICHIER, "rb") as f:
-        return hashlib.md5(f.read()).hexdigest()
+    md5 = hashlib.md5()
+    for chemin in FICHIERS:
+        with open(chemin, "rb") as f:
+            md5.update(f.read())
+    return md5.hexdigest()
 
 
 def etat():
@@ -44,6 +53,13 @@ def etat():
         return "a jour" if os.environ.get("RELAIS_EMPREINTE") == empreinte() else "ancien code, a redemarrer"
     except OSError:
         return "version inconnue"
+
+
+def _noter(msg):
+    """Dans le journal du relais (Archives/logs_WF/relais_telephone)."""
+    tampon = journal_runs.Tampon("relais_telephone")
+    tampon.ecrire(msg)
+    tampon.fermer()
 
 
 def _commande(pid):
@@ -101,11 +117,13 @@ def _surveiller(relais, depart):
             continue
         if nouvelle != verifiee:
             if not _nouveau_code_ok():
+                _noter("nouveau code du relais en erreur : l'ancien reste en service")
                 return   # le relais en service continue avec l'ancien code
             verifiee = nouvelle
             continue     # état revérifié juste avant l'arrêt
         if depart.is_set():
             return
+        _noter("redémarrage du relais : son code a changé")
         os.kill(relais, signal.SIGTERM)
         # Le relais ne nettoiera pas le dossier de cet aut_prep.
         dossier = os.environ.get("WORK_DIR", "")

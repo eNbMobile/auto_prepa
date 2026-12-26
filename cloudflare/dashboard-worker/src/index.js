@@ -121,6 +121,11 @@ const WORKFLOWS = {
 
   calculer_stocks_insuffisants: {
     file: 'calculer_stocks_insuffisants.yml',
+    // Exécuté par le téléphone (relais_telephone.py), GitHub en secours.
+    cheminTelephone: '/tache/calculer_stocks_insuffisants',
+    aVerifier: 'tes mails',
+    // Téléphone déjà essayé d'ici : le workflow ne le lui propose pas à nouveau.
+    inputsGithub: { secours: 'true' },
     label: 'Calculer Stocks Insuffisants',
     buildInputs(params) {
       const j1 = String(params.j1 || '').trim() || 'j1.xlsx';
@@ -151,6 +156,9 @@ const WORKFLOWS = {
 
   manquants: {
     file: 'manquants.yml',
+    cheminTelephone: '/tache/manquants',
+    aVerifier: 'le dossier GITHUB > Manquants',
+    inputsGithub: { secours: 'true' },
     label: 'Manquants',
     buildInputs() {
       return { inputs: {}, detail: 'fichier du dossier GITHUB > Manquants' };
@@ -769,7 +777,9 @@ export default {
         }
       }
 
-      const failureStatus = await dispatchWorkflow(workflow, built.inputs, env.GH_TOKEN);
+      const failureStatus = await dispatchWorkflow(
+        workflow, { ...built.inputs, ...workflow.inputsGithub }, env.GH_TOKEN
+      );
       journaliserClic(request, workflow, built.inputs, failureStatus);
       if (failureStatus) {
         return json(

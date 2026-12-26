@@ -1,0 +1,78 @@
+name: Journal des workflows
+
+# Tout ce qui tourne sur GitHub est journalisé sur Drive : à la fin de chaque
+# run des workflows ci-dessous, son log est ajouté à
+# MobUDrive_Config/Archives/logs_WF/<workflow>/ (journal_github.py).
+# Tout nouveau workflow doit être ajouté à la liste (vérifié par
+# tests/test_journal_github.py).
+on:
+  workflow_run:
+    types: [completed]
+    workflows:
+      - "Ajouter nomenclature"
+      - "Analyse Mensuelle"
+      - "Annuler une commande"
+      - "Anticipation - Assemblage du jour"
+      - "Anticipation Commandes"
+      - "Anticipation - Retrait d'une commande annulée"
+      - "aut_prep"
+      - "Calculer Stocks Insuffisants"
+      - "collecte_ean"
+      - "Contrôle Stocks"
+      - "copier_visuels_drive"
+      - "Corriger adresse"
+      - "Cumul Ventes Semaine"
+      - "Deplacer commandes"
+      - "Deployer tableau de bord Cloudflare"
+      - "Générer Ventes"
+      - "Gmail watch"
+      - "Manquants"
+      - "Mettre à jour fichiers de config"
+      - "Purger anciens runs"
+      - "Routine du soir"
+      - "Ruptures avant mise en rayon"
+
+# Deux runs du même workflow écrivent dans le même fichier du jour : l'un
+# après l'autre, sans en annuler aucun.
+concurrency:
+  group: journal-${{ github.event.workflow_run.workflow_id }}
+  queue: max
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  journal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Installer Python et dépendances
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Installer les dépendances pip
+        run: pip install -q -r requirements.txt
+
+      - name: Récupérer le log du run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
+        run: |
+          gh() { command gh "$@" || { sleep 20; command gh "$@"; }; }
+          gh api "$RUN" > "$RUNNER_TEMP/run.json"
+          gh api "$RUN/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
+          # Absent si le run a été annulé avant de démarrer.
+          gh api "$RUN/logs" > "$RUNNER_TEMP/logs.zip" || echo "Pas de log pour ce run."
+
+      - name: Ajouter le log au journal Drive
+        env:
+          GOOGLE_TOKEN_JSON:      ${{ secrets.GOOGLE_TOKEN_JSON }}
+          DRIVE_CONFIG_FOLDER_ID: ${{ secrets.DRIVE_CONFIG_FOLDER_ID }}
+        run: python3 journal_github.py "$RUNNER_TEMP/run.json" "$RUNNER_TEMP/jobs.json" "$RUNNER_TEMP/logs.zip"

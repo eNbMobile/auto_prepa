@@ -75,6 +75,72 @@ def test_journal_horodate_avec_executant_et_ajoute_sur_drive(monkeypatch):
     assert {"Archives", "logs_BDC"} <= dossiers
 
 
+def _textes(drive):
+    return {n: c.decode() for n, _, c in drive.objets.values() if n.endswith(".txt")}
+
+
+def test_run_du_telephone_confie_au_relais_meme_interrompu(monkeypatch):
+    import googleapiclient.http as gh
+    monkeypatch.setattr(gh, "MediaIoBaseDownload", _Dl)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setenv("ANTICIPATION_LOCALE", "x")
+    monkeypatch.setattr(sys, "stdout", io.StringIO())
+    drive = _Drive()
+    jr.demarrer()
+    print("avant la commande")
+    jr.debut_run()
+    print("commande traitée")
+    jr.ajouter("Traceback\n  ligne 1\nErreur")
+    jr.deposer_tampons(drive, "racine")
+    assert _textes(drive) == {}            # run en cours
+    assert jr.fin_run()
+    assert jr.deposer_tampons(drive, "racine")
+    (nom, texte), = _textes(drive).items()
+    assert nom.startswith("logs_BDC_") and len(texte.splitlines()) == 5
+    assert all(l[4] == "-" and " | Téléphone | " in l for l in texte.splitlines())
+    assert not jr.fin_run()
+    # Run tué : ses lignes sont reprises.
+    jr.debut_run()
+    jr.ajouter("interrompu")
+    jr._TAMPON = None
+    jr.reprendre_tampons()
+    jr.deposer_tampons(drive, "racine")
+    assert "interrompu" in list(_textes(drive).values())[0]
+
+
+def test_bloc_ecrase_par_un_depot_simultane_est_redepose(monkeypatch):
+    import googleapiclient.http as gh
+    monkeypatch.setattr(gh, "MediaIoBaseDownload", _Dl)
+    drive = _Drive()
+    pauses = []
+
+    def ecrasement(_):
+        if not pauses:
+            for i, (n, p, _c) in drive.objets.items():
+                if n.endswith(".txt"):
+                    drive.objets[i] = (n, p, b"autre\n")
+        pauses.append(1)
+    monkeypatch.setattr(jr.time, "sleep", ecrasement)
+    assert jr.deposer_wf(drive, "racine", "manquants", ["2026-12-26 x\n"])
+    assert list(_textes(drive).values()) == ["autre\n2026-12-26 x\n"]
+
+
+def test_un_journal_en_erreur_ne_bloque_pas_les_autres(monkeypatch):
+    for nom in ("a", "b"):
+        t = jr.Tampon(nom)
+        t.ecrire("x")
+        t.fermer()
+    faits = []
+
+    def deposer(svc, racine, nom, blocs):
+        if nom == "a":
+            raise OSError
+        return faits.append(nom) or True
+    monkeypatch.setattr(jr, "deposer_wf", deposer)
+    assert not jr.deposer_tampons(None, "racine")
+    assert faits == ["b"] and len(jr.tampons_prets()) == 1
+
+
 def test_lignes_de_masquage_exclues(monkeypatch):
     monkeypatch.setattr(sys, "stdout", io.StringIO())
     jr._LIGNES.clear()

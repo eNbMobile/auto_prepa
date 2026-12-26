@@ -149,15 +149,10 @@ def _demande_anticipation(tmp_path, monkeypatch):
     return chemin
 
 
-class _Resultat:
-    def __init__(self, code):
-        self.returncode = code
-
-
 def test_anticipation_executee_sur_le_telephone(monkeypatch, tmp_path):
     chemin = _demande_anticipation(tmp_path, monkeypatch)
     lances, dispatches = [], []
-    monkeypatch.setattr(rt.subprocess, "run", lambda cmd, **k: lances.append(cmd) or _Resultat(0))
+    monkeypatch.setattr(rt, "lancer_horodate", lambda cmd, *a, **k: lances.append(cmd) or 0)
     monkeypatch.setattr(rt, "dispatch_github", dispatches.append)
     rt.executer_anticipation(str(chemin))
     assert lances[0][1].endswith("assembler_anticipation.py")
@@ -168,7 +163,7 @@ def test_anticipation_executee_sur_le_telephone(monkeypatch, tmp_path):
 def test_anticipation_en_echec_repassee_a_github(monkeypatch, tmp_path):
     chemin = _demande_anticipation(tmp_path, monkeypatch)
     dispatches = []
-    monkeypatch.setattr(rt.subprocess, "run", lambda cmd, **k: _Resultat(1))
+    monkeypatch.setattr(rt, "lancer_horodate", lambda *a, **k: 1)
     monkeypatch.setattr(rt, "dispatch_github", dispatches.append)
     rt.executer_anticipation(str(chemin))
     assert dispatches[0]["event_type"] == "anticipation_assemble"

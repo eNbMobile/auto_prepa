@@ -2630,6 +2630,7 @@ def main():
         print("Une autre instance est deja en cours d'execution.")
         sys.exit(0)
 
+    journal_runs.debut_run()
     journal_runs.ajouter(f"debut du run aut_prep (executant : {journal_runs.executant()})")
     fin = "fin du run (code 0)"
     try:
@@ -2646,7 +2647,7 @@ def main():
         lock_f.close()
         # En dernier : ne retarde ni les bons ni les mails.
         journal_runs.ajouter(fin)
-        if _CREDS is not None:
+        if not journal_runs.fin_run() and _CREDS is not None:
             try:
                 journal_runs.deposer(build("drive", "v3", credentials=_CREDS,
                                            cache_discovery=False),

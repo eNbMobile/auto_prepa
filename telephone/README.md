@@ -59,13 +59,25 @@ d'échec, ils sont repassés aux workflows GitHub correspondants.
 La carte **Déplacer commandes** du tableau de bord (`wf` / `wf2`) s'exécute
 aussi sur le téléphone (file `~/.auto_prepa/deplacements/`) ; s'il ne répond
 pas, ou pour les commandes en erreur, `deplacer_commandes.yml` prend le relais
-sur GitHub. Le déplacement effectif du soir reste dans `routine_soir.yml`.
+sur GitHub. Le déplacement effectif du soir est la première étape de la routine
+du soir.
 
 La carte **Contrôle Stocks** s'exécute aussi sur le téléphone (file
 `~/.auto_prepa/controles/`), dans un dossier neuf : stocks, bons de commande,
 ventes et config sont repris de Drive à chaque fois. Si le téléphone ne répond
 pas, si le contrôle échoue, si le mail ne part pas ou si le relais est coupé
 avant son envoi, `controle_stocks.yml` prend le relais sur GitHub.
+
+**Routine du soir, Ajouter nomenclature, Calculer Stocks Insuffisants, Cumul
+Ventes Semaine et Manquants** s'exécutent aussi sur le téléphone (files
+`~/.auto_prepa/taches/<nom>/`), quel que soit leur déclencheur : le workflow
+GitHub lancé par le cronjob ou à la main propose d'abord la tâche au téléphone
+(`confier_telephone.py`), et ne l'exécute lui-même que si le téléphone ne la
+prend pas. Une tâche qui échoue ou est interrompue est repassée à GitHub ; pour
+la routine du soir, seulement les étapes en échec. L'étape « Alerte R2 » demande
+`CLOUDFLARE_API_TOKEN` (permission « Account Analytics : Read ») et
+`CLOUDFLARE_ACCOUNT_ID` dans `~/.auto_prepa.env` ; sans eux, elle seule passe
+par GitHub.
 
 Après une modification de `relais_telephone.py`, le relais se redémarre tout
 seul (`redemarrage_relais.py`) : dès que le nouveau code est récupéré (après une
@@ -80,5 +92,8 @@ refuse l'accès, nouvel essai 6 h plus tard au plus tôt. Journal :
 
 Journaux : `~/.auto_prepa/relais.log` (service) et `~/.auto_prepa/logs/`
 (un fichier par run, `-anticipation` pour l'anticipation, `-deplacement` pour les déplacements,
-`-controle` pour les contrôles de stock, gardés sur le
-téléphone uniquement).
+`-controle` pour les contrôles de stock, `-<nom>` pour les autres tâches).
+Tout est aussi déposé sur Drive, toutes les 5 min environ :
+`Archives/logs_BDC/` pour aut_prep, `Archives/logs_WF/<workflow>/` pour le
+reste, avec les événements du relais dans `logs_WF/relais_telephone/`. Les runs
+GitHub y sont ajoutés par `journal_workflows.yml`.

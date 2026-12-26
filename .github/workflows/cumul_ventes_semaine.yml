@@ -7,13 +7,41 @@ on:
         description: "Dernier jour de la semaine (JJ/MM/AAAA) — laisser vide pour aujourd'hui"
         required: false
         type: string
+      secours:
+        description: "Exécuter sur GitHub sans passer par le téléphone"
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: cumul_ventes_semaine
   cancel-in-progress: false
+  queue: max
 
 jobs:
+  # Le téléphone (relais_telephone.py) exécute la tâche, quel que soit le
+  # déclencheur (cronjob, tableau de bord, GitHub) ; sinon le job suivant.
+  telephone:
+    if: ${{ !inputs.secours }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      pris: ${{ steps.confier.outputs.pris }}
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Confier la tâche au téléphone
+        id: confier
+        env:
+          JETON:  ${{ secrets.GMAIL_PUSH_TOKEN }}
+          INPUTS: ${{ toJSON(inputs) }}
+          DEMANDE: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: python3 confier_telephone.py cumul_ventes_semaine
+
   cumul:
+    needs: telephone
+    if: ${{ !cancelled() && needs.telephone.outputs.pris != '1' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
