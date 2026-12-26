@@ -625,6 +625,7 @@ _RE_INCIDENT_CONTROLE = re.compile(
     r"\s*(Email (LGV )?échoué|Gmail inaccessible|Drive inaccessible|PDF ignoré"
     r"|_lire_config_drive\((?!libelles_dict)|telecharger_fichier_archive\("
     r"|Erreur téléchargement Drive BDC|Lecture commandes_annulees\.txt echouee"
+    r"|Dossier Drive GITHUB/Annulations introuvable"
     r"|Registre des annulations illisible|Lecture de PROMOS\.xlsx échouée"
     r"|Verification de la date d'import de j\.xlsx echouee)")
 
@@ -759,11 +760,14 @@ def boucle_controles(arret):
     os.makedirs(DOSSIER_CONTROLES, exist_ok=True)
     # Contrôle interrompu avant son mail (relais relancé, Android) : à repasser.
     shutil.rmtree(os.path.join(DOSSIER_CONTROLES, "travail"), ignore_errors=True)
-    for nom in os.listdir(DOSSIER_CONTROLES):
-        if nom.endswith(".en_cours"):
-            journal("contrôle de stock interrompu")
-            chemin = os.path.join(DOSSIER_CONTROLES, nom)
-            os.replace(chemin, chemin.removesuffix(".en_cours") + ".a_repasser")
+    try:
+        for nom in os.listdir(DOSSIER_CONTROLES):
+            if nom.endswith(".en_cours"):
+                journal("contrôle de stock interrompu")
+                chemin = os.path.join(DOSSIER_CONTROLES, nom)
+                os.replace(chemin, chemin.removesuffix(".en_cours") + ".a_repasser")
+    except Exception as e:
+        journal(f"reprise du contrôle impossible ({type(e).__name__})")
     prochain_essai = 0.0
     while not arret.is_set():
         try:

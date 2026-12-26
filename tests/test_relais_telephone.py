@@ -417,6 +417,7 @@ def test_controle_sans_date(monkeypatch, tmp_path):
     ("print('  Email échoué : HttpError')", 1),                        # code 0, mail non parti
     ("print('  Drive inaccessible : x'); print('  Email envoyé.')", 1),  # données incomplètes
     ("print('  Lecture commandes_annulees.txt echouee : x')", 1),
+    ("print('    Dossier Drive GITHUB/Annulations introuvable : x')", 1),
     ("print('  _lire_config_drive(gencod_adresses.csv) échoué : x')", 1),
     ("print('  _lire_config_drive(libelles_dict.csv) échoué : x')", 0),
     ("import sys; print('  Email envoyé.'); sys.exit(1)", 0),          # pas de second mail
