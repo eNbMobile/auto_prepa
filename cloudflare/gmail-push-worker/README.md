@@ -51,6 +51,9 @@ Email reçu dans Gmail
   d'anticipation en attente ne sont repris qu'au prochain email reçu (ou par un
   lancement manuel de aut_prep). Ce filet, lui, passe directement par
   `workflow_dispatch` sans passer par le Debounce.
+- **Planning** : la routine du soir (lundi à samedi, 21 h) et le cumul de la semaine
+  (dimanche, 23 h, heure de Paris) sont lancés directement sur le téléphone ; GitHub
+  ne démarre que s'il ne répond pas (`PLANNING` dans `src/index.js`).
 - **Renouvellement** : Gmail coupe les notifications au bout de 7 jours. Le worker
   lance chaque nuit (03h17 UTC) le workflow `gmail_watch.yml`, qui les réactive
   (un schedule GitHub sert de secours).

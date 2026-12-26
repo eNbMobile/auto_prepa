@@ -43,9 +43,9 @@ name: Routine du soir
 # La routine tourne d'abord sur le téléphone (job « telephone »), qui repasse
 # ici, par l'entrée « etapes », les seules étapes en échec.
 #
-# Déclenché uniquement par workflow_dispatch : un cronjob externe (hors
-# GitHub Actions) appelle l'API dispatch chaque soir à l'heure voulue —
-# pas de déclenchement `schedule` ici, pour éviter un double run.
+# Le planning du worker gmailpush (lundi à samedi, 21 h) la lance directement sur
+# le téléphone ; ce workflow ne tourne qu'en secours ou à la main. Pas de
+# déclenchement `schedule` ici, pour éviter un double run.
 
 on:
   workflow_dispatch:
