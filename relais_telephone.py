@@ -931,17 +931,19 @@ TACHES = {
     "calculer_stocks_insuffisants": 20 * 60,
     "cumul_ventes_semaine": 20 * 60,
     "manquants": 10 * 60,
+    "anticipation_commandes": 9 * 60,   # moins que la surveillance du worker (10 min)
 }
 DOSSIER_TACHES = os.path.join(DOSSIER_ETAT, "taches")
 # Au-delà, une demande est abandonnée : les stocks ont changé pour les deux
 # premières ; les autres restent utiles plusieurs jours.
-AGE_MAX_TACHE_S = {"routine_soir": 12 * 3600, "calculer_stocks_insuffisants": 6 * 3600}
+AGE_MAX_TACHE_S = {"routine_soir": 12 * 3600, "calculer_stocks_insuffisants": 6 * 3600,
+                    "anticipation_commandes": 6 * 3600}
 AGE_MAX_AUTRE_TACHE_S = 3 * 86400
 # Écart entre deux reprises, pour ne pas en envoyer une rafale à GitHub.
 ECART_REPRISES_S = 3 * 60
 _DERNIERE_REPRISE = {}
 VERIF_LAD = "3"                  # étape sans date : toujours les livraisons du jour
-_RE_MAIL_TACHE_ENVOYE = re.compile(r"\s*(Email|Mail) envoyé\.")
+_RE_MAIL_TACHE_ENVOYE = re.compile(r"\s*((Email|Mail) envoyé|Email anticipation envoye)\.")
 # En plus des incidents du contrôle de stock.
 _RE_INCIDENT_TACHE = re.compile(
     r"\s*(Upload Archives/.* échoué|Recherche du dossier Drive|telecharger_fichier_controle\(|Création dossier Drive"
@@ -953,7 +955,9 @@ _RE_INCIDENT_TACHE = re.compile(
 # Calculer Stocks Insuffisants recalcule lui-même un ventes_JJ_MM.csv illisible.
 _RE_SANS_EFFET = {"calculer_stocks_insuffisants":
                   re.compile(r"\s*(telecharger_fichier_archive\(ventes/"
-                             r"|Recherche du dossier Drive (ventes|\d\d_))")}
+                             r"|Recherche du dossier Drive (ventes|\d\d_))"),
+                  # Seul compte le départ du mail (code de retour du script).
+                  "anticipation_commandes": re.compile("")}
 DOSSIER_VUES = os.path.join(DOSSIER_ETAT, "demandes_vues")
 _VERROU_DEPOT = threading.Lock()
 _RESTANTES = {}                  # demande à repasser → étapes, si le disque est plein
@@ -967,7 +971,7 @@ def fixer_jour(nom, inputs, recue):
     if nom == "cumul_ventes_semaine":
         # Cronjob du dimanche soir : à 22 h UTC, il est déjà lundi à Paris l'été.
         inputs["date"] = inputs["date"] or datetime.date.fromtimestamp(recue - 6 * 3600).strftime("%d/%m/%Y")
-    elif en_retard and nom == "routine_soir":
+    elif en_retard and nom in ("routine_soir", "anticipation_commandes"):
         inputs["date"] = inputs["date"] or jour.strftime("%d/%m/%Y")
     elif en_retard and nom == "calculer_stocks_insuffisants" and not inputs["dates"]:
         # Comme jours_par_defaut() de calculer_stocks_insuffisants.py.
@@ -995,6 +999,7 @@ def inputs_tache(nom, demande):
             "dates": r"(\d{2}/\d{2}/\d{4}[\s,;]*)*", "j1": r"[^'\\]{0,200}", "seuil": r"\d{0,3}"},
         "cumul_ventes_semaine": {"date": r"(\d{2}/\d{2}/\d{4})?"},
         "manquants": {},
+        "anticipation_commandes": {"date": r"(\d{2}/\d{2}/\d{4})?"},
     }[nom]
     inputs = {cle: _texte(demande.get(cle)) for cle in motifs}
     if not all(re.fullmatch(motif, inputs[cle], re.ASCII) for cle, motif in motifs.items()):
@@ -1015,6 +1020,8 @@ def etapes_tache(nom, inputs):
             ("5", ["bootstrap.py", "difference_stocks.py", *date]),
             ("6", ["bootstrap.py", "alerte_r2.py", *tester]),
         ]
+    if nom == "anticipation_commandes":
+        return [("1", ["anticipation_commandes.py", *date])]
     return [("1", ["bootstrap.py", *{
         "ajouter_nomenclature": lambda: ["ajouter_nomenclature.py", inputs["gencod"], inputs["code"]],
         "calculer_stocks_insuffisants": lambda: [
@@ -1037,9 +1044,32 @@ def deposer_tache(nom, inputs, numero):
                     os.remove(vue.path)
             if os.path.exists(marque):
                 return journal(f"{nom} : demande {numero} déjà prise, ignorée")
-        deposer_demande(os.path.join(DOSSIER_TACHES, nom), {"inputs": inputs, "recue": time.time()})
+        deposer_demande(os.path.join(DOSSIER_TACHES, nom), {"inputs": inputs, "recue": time.time(),
+                                                           "numero": numero if marque else ""})
         if marque:
             open(marque, "w").close()
+
+
+def _finir_tache(chemin):
+    """Retire la demande de la file : faite, reprise par GitHub ou abandonnée."""
+    try:
+        with open(chemin, encoding="utf-8") as f:
+            numero = json.load(f).get("numero")
+        if numero:
+            with open(os.path.join(DOSSIER_VUES, numero), "w") as f:
+                f.write("finie")
+    except (OSError, ValueError, AttributeError):
+        pass   # sert seulement à etat_demande
+    os.remove(chemin)
+
+
+def etat_demande(numero):
+    """Pour la surveillance du worker : 200 finie, 202 en cours, 404 inconnue."""
+    try:
+        with open(os.path.join(DOSSIER_VUES, numero)) as f:
+            return 200 if f.read() else 202
+    except OSError:
+        return 404
 
 
 def expiree(limite):
@@ -1088,7 +1118,7 @@ def executer_tache(nom, chemin):
     lue = _lire_tache(nom, chemin)
     if lue is None:
         journal(f"{nom} : demande illisible ou trop ancienne, abandonnée")
-        os.remove(chemin)
+        _finir_tache(chemin)
         return
     inputs, recue, _ = lue
     with open(chemin, encoding="utf-8") as f:
@@ -1163,7 +1193,8 @@ def executer_tache(nom, chemin):
                 log.write(f"étape {numero} : {args[0] if script == 'bootstrap.py' else script}\n")
                 code = lancer_horodate([sys.executable, os.path.join(ICI, script), *args], log, debut,
                                        max(1, fin - debut), sur_ligne, cwd=work_dir, env=env,
-                                       start_new_session=True, doux=True, au_depart=noter_processus)
+                                       start_new_session=True, doux=nom != "anticipation_commandes",
+                                       au_depart=noter_processus)
                 a_repasser = bool(incidents) or (code != 0 and not mail.is_set())
                 log.write(f"étape {numero} : code {code}, {len(incidents)} incident(s)"
                           f"{' → GitHub' if a_repasser else ''}\n")
@@ -1183,7 +1214,7 @@ def executer_tache(nom, chemin):
         os.replace(en_cours, chemin + ".a_repasser")
         repasser_taches(nom)
     else:
-        os.remove(en_cours)
+        _finir_tache(en_cours)
     mettre_a_jour_code_seul()
 
 
@@ -1200,7 +1231,7 @@ def repasser_taches(nom):
         lue = _lire_tache(nom, chemin)
         if lue is None:
             journal(f"{nom} à repasser illisible ou trop ancien : abandonné")
-            os.remove(chemin)
+            _finir_tache(chemin)
             continue
         inputs, recue, restantes = lue
         restantes = _RESTANTES.get(chemin, restantes)
@@ -1211,13 +1242,13 @@ def repasser_taches(nom):
             ferme = not date_saisie and jours_fermes.est_ferme(datetime.date.fromtimestamp(recue))
             restantes = [n for n in restantes if n != VERIF_LAD and (n == "6" or not ferme)]
         if restantes == []:   # coupure après la dernière étape utile
-            os.remove(chemin)
+            _finir_tache(chemin)
             continue
         if nom == "routine_soir":
             inputs["etapes"] = ",".join(sorted(restantes))
             inputs["tester_alerte_r2"] = inputs["tester_alerte_r2"] or "false"
         if workflow_sur_github(nom, f"/secours-tache/{nom}", f"{nom}.yml", {**inputs, "secours": "true"}):
-            os.remove(chemin)
+            _finir_tache(chemin)
             _RESTANTES.pop(chemin, None)
             _DERNIERE_REPRISE[nom] = time.time()
             return
@@ -1289,7 +1320,14 @@ def creer_gestionnaire(file_runs):
                 journal(f"demande {self.path[:80]} : HTTP {statut}")
 
         def do_GET(self):
-            self._repondre(200 if self.path == "/sante" else 404)
+            if self.path == "/sante":
+                return self._repondre(200)
+            etat = re.fullmatch(r"/etat/([\w-]{1,64})", self.path, re.ASCII)
+            if not etat:
+                return self._repondre(404)
+            if not jeton_valide(self.headers.get("Authorization"), os.environ.get("TELEPHONE_TOKEN", "")):
+                return self._repondre(403)
+            self._repondre(etat_demande(etat[1]))
 
         def do_POST(self):
             tache = self.path.removeprefix("/tache/") if self.path.startswith("/tache/") else None

@@ -39,10 +39,12 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from googleapiclient.discovery import build
-from googleapiclient.http import MediaFileUpload, MediaIoBaseDownload
+from googleapiclient.errors import HttpError
+from googleapiclient.http import MediaFileUpload, MediaIoBaseDownload, MediaIoBaseUpload
 
 import auto_prepa as ap
 import controle_stocks as cs
+import envoi_morceaux
 
 _TZ = ZoneInfo("Europe/Paris")
 
@@ -688,6 +690,23 @@ def _generer_pdf_rayons(produits_pdf, dossier_jj_mm, date_complete, ordre_chemin
     return nom_pdf
 
 
+def _envoyer_par_morceaux(gmail_svc, message):
+    """Envoie le mail par morceaux : le PDF (jusqu'a 6 Mo) envoye d'un
+    bloc depasse le delai de 60 s sur une connexion lente (telephone). Si Gmail
+    refuse ce mode (rien n'est alors parti), envoi d'un bloc."""
+    media = MediaIoBaseUpload(io.BytesIO(message), mimetype="message/rfc822",
+                              chunksize=envoi_morceaux.TAILLE_MORCEAU, resumable=True)
+    try:
+        envoi_morceaux.envoyer(
+            gmail_svc.users().messages().send(userId="me", body={}, media_body=media))
+    except HttpError as e:
+        if not 400 <= int(e.resp.status) < 500:
+            raise
+        print(f"  Envoi par morceaux refuse (HTTP {e.resp.status}) : envoi d'un bloc")
+        raw = base64.urlsafe_b64encode(message).decode()
+        gmail_svc.users().messages().send(userId="me", body={"raw": raw}).execute()
+
+
 def _envoyer_email_resultat(gmail_svc, dossier_jj_mm, chemin_pdf):
     """Envoie par email le PDF d'anticipation du jour au destinataire
     configure sur Drive (config.json / email_destinataire)."""
@@ -719,8 +738,7 @@ def _envoyer_email_resultat(gmail_svc, dossier_jj_mm, chemin_pdf):
         part.add_header("Content-Disposition", "attachment", filename=os.path.basename(chemin_pdf))
         msg.attach(part)
 
-        raw = base64.urlsafe_b64encode(msg.as_bytes()).decode()
-        gmail_svc.users().messages().send(userId="me", body={"raw": raw}).execute()
+        _envoyer_par_morceaux(gmail_svc, msg.as_bytes())
         print("  Email anticipation envoye.")
         return True
     except Exception as e:

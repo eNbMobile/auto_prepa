@@ -98,6 +98,10 @@ const WORKFLOWS = {
 
   anticipation: {
     file: 'anticipation_commandes.yml',
+    // Exécuté par le téléphone (relais_telephone.py), GitHub en secours.
+    cheminTelephone: '/tache/anticipation_commandes',
+    aVerifier: 'tes mails',
+    inputsGithub: { secours: 'true' },
     label: 'Anticipation Commandes',
     buildInputs(params) {
       const date = resolveDate(params.mode || 'jour', params.date, ['jour', 'demain', 'date']);

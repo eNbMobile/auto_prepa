@@ -1,5 +1,6 @@
 """Envoi des fichiers config vers Drive (ecrire_config_drive)."""
 import controle_stocks as cs
+import envoi_morceaux
 
 
 class _Requete:
@@ -7,7 +8,11 @@ class _Requete:
         self.media = media
 
     def execute(self, num_retries=0):
-        _Drive.envois.append((self.media, num_retries))
+        _Drive.envois.append(self.media)
+
+    def next_chunk(self):
+        self.execute()
+        return None, {"id": "x"}
 
 
 class _Drive:
@@ -30,16 +35,15 @@ def _ecrire(monkeypatch, contenu):
     return _Drive.envois[0]
 
 
-def test_gros_fichier_envoye_par_morceaux_avec_reprises(monkeypatch):
+def test_gros_fichier_envoye_par_morceaux(monkeypatch):
     contenu = "1234567890123;026500000000000000\r\n" * 100_000
-    media, reprises = _ecrire(monkeypatch, contenu)
+    media = _ecrire(monkeypatch, contenu)
     assert media.resumable() and media.chunksize() == 1024 * 1024
     assert media.getbytes(0, media.size()) == contenu.encode("utf-8")
-    assert reprises >= 1
 
 
 def test_fichier_vide_envoye_d_un_bloc(monkeypatch):
-    media, _ = _ecrire(monkeypatch, "")
+    media = _ecrire(monkeypatch, "")
     assert not media.resumable()
 
 
@@ -50,6 +54,8 @@ def test_erreur_http_sans_url_dans_le_journal(monkeypatch, capsys):
     def echec(self, num_retries=0):
         raise HttpError(Response({"status": 503}), b"", uri="https://exemple/identifiant")
     monkeypatch.setattr(_Requete, "execute", echec)
+    monkeypatch.setattr(envoi_morceaux, "PAUSE_S", 0)
+    monkeypatch.setattr(_Requete, "resumable_progress", 0, raising=False)
     monkeypatch.setattr(cs, "_get_drive_service", _Drive)
     monkeypatch.setattr(cs, "DRIVE_CONFIG_FOLDER_ID", "dossier")
     monkeypatch.setattr(cs, "_config_drive_index", {"f.csv": "id"})

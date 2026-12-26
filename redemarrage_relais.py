@@ -32,7 +32,8 @@ FICHIERS = [os.path.join(ICI, n) for n in
 DOSSIER_ETAT = os.path.expanduser("~/.auto_prepa")
 FILES = ("anticipation", "deplacements", "controles", "taches/routine_soir",
          "taches/ajouter_nomenclature", "taches/calculer_stocks_insuffisants",
-         "taches/cumul_ventes_semaine", "taches/manquants")
+         "taches/cumul_ventes_semaine", "taches/manquants",
+         "taches/anticipation_commandes")
 # Plus long que les appels réseau de fin de tâche (secours GitHub : 2 × 15 s),
 # invisibles dans la liste des processus.
 CALME_S = 45

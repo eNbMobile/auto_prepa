@@ -326,6 +326,8 @@ def ecrire_config_drive(nom, contenu):
     d'échec (fichier introuvable, Drive inaccessible, etc.)."""
     try:
         from googleapiclient.http import MediaIoBaseUpload
+
+        import envoi_morceaux
         svc = _get_drive_service()
         if not svc or not DRIVE_CONFIG_FOLDER_ID:
             return False
@@ -341,12 +343,12 @@ def ecrire_config_drive(nom, contenu):
             file_id = files[0]["id"]
         else:
             file_id = _config_drive_index[nom]
-        # Par morceaux de 1 Mo : envoyé d'un bloc, gencod_nomenclatures.csv
-        # (16 Mo) dépasse le délai de 60 s sur le réseau du téléphone. Drive ne
-        # remplace le fichier qu'une fois l'envoi complet.
+        # Par morceaux (gencod_nomenclatures.csv fait 16 Mo) : Drive ne remplace
+        # le fichier qu'une fois l'envoi complet.
         media = MediaIoBaseUpload(io.BytesIO(contenu.encode("utf-8")), mimetype="text/csv",
-                                  chunksize=1024 * 1024, resumable=bool(contenu))
-        svc.files().update(fileId=file_id, media_body=media).execute(num_retries=3)
+                                  chunksize=envoi_morceaux.TAILLE_MORCEAU, resumable=bool(contenu))
+        requete = svc.files().update(fileId=file_id, media_body=media)
+        envoi_morceaux.envoyer(requete) if contenu else requete.execute()
         _config_drive_cache[nom] = contenu
         return True
     except Exception as e:
