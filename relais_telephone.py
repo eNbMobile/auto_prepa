@@ -37,6 +37,7 @@ import os
 import queue
 import re
 import shutil
+import signal
 import site
 import subprocess
 import sys
@@ -64,7 +65,8 @@ DOSSIER_DEPLACEMENTS = os.path.join(DOSSIER_ETAT, "deplacements")
 DUREE_MAX_DEPLACEMENT_S = 10 * 60   # timeout-minutes de deplacer_commandes.yml
 DOSSIER_CONTROLES = os.path.join(DOSSIER_ETAT, "controles")
 DUREE_MAX_CONTROLE_S = 20 * 60      # timeout-minutes de controle_stocks.yml
-AGE_MAX_CONTROLE_INTERROMPU_S = 3600
+AGE_MAX_CONTROLE_A_REPASSER_S = 6 * 3600
+INTERVALLE_REPASSER_S = 60
 DUREE_MAX_ANTICIPATION_S = 10 * 60  # timeout-minutes des workflows d'anticipation
 DUREE_MAX_RUN_S = 15 * 60          # timeout-minutes du job GitHub
 INTERVALLE_BATTEMENT_S = 60
@@ -189,11 +191,21 @@ def fichier_log(suffixe=""):
 def lancer_horodate(cmd, log, debut, timeout, sur_ligne=None, **kwargs):
     """Lance cmd en préfixant chaque ligne de sa sortie par le temps écoulé
     depuis debut (secondes), pour voir quelle étape prend du temps.
-    sur_ligne(ligne) est appelé pour chaque ligne.
+    sur_ligne(ligne) est appelé pour chaque ligne. Avec start_new_session, le
+    délai dépassé arrête aussi les processus lancés par cmd (bootstrap.py).
     Renvoie le code de sortie, ou "timeout"."""
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, errors="replace", **kwargs)
-    minuteur = threading.Timer(timeout, proc.kill)
+
+    def arreter():
+        if not kwargs.get("start_new_session"):
+            return proc.kill()
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    minuteur = threading.Timer(timeout, arreter)
     minuteur.start()
     try:
         for ligne in proc.stdout:
@@ -611,7 +623,10 @@ _RE_MAIL_CONTROLE_ENVOYE = re.compile(r"\s*Email envoyé\.")
 # ou données incomplètes. Personne ne lit les logs du téléphone → GitHub.
 _RE_INCIDENT_CONTROLE = re.compile(
     r"\s*(Email (LGV )?échoué|Gmail inaccessible|Drive inaccessible|PDF ignoré"
-    r"|_lire_config_drive\(|Erreur téléchargement Drive BDC)")
+    r"|_lire_config_drive\((?!libelles_dict)|telecharger_fichier_archive\("
+    r"|Erreur téléchargement Drive BDC|Lecture commandes_annulees\.txt echouee"
+    r"|Registre des annulations illisible|Lecture de PROMOS\.xlsx échouée"
+    r"|Verification de la date d'import de j\.xlsx echouee)")
 
 
 def inputs_controle(demande):
@@ -629,7 +644,13 @@ def controle_sur_github(inputs):
 
 
 def dependances_controle(log):
-    """Vrai si les modules Python du contrôle sont là (installés au besoin)."""
+    """Vrai si pdftotext démarre et si les modules Python du contrôle sont là
+    (installés au besoin). Sans pdftotext, les ventes seraient à 0 sans erreur."""
+    essai = subprocess.run(["pdftotext", "-v"], capture_output=True, text=True, timeout=30)
+    if "pdftotext version" not in essai.stdout + essai.stderr:
+        log.write("pdftotext ne démarre pas\n")
+        return False
+
     def presents():
         return subprocess.run([sys.executable, "-c", MODULES_CONTROLE], stdout=log,
                               stderr=subprocess.STDOUT, timeout=120).returncode == 0
@@ -644,8 +665,9 @@ def dependances_controle(log):
 def executer_controle(chemin):
     """Exécute une demande comme controle_stocks.yml, dans un dossier neuf :
     stocks, bons de commande et ventes sont toujours repris de Drive, jamais
-    d'un contrôle précédent. Pendant l'exécution, la demande reste sur disque
-    en « .en_cours » jusqu'à l'envoi du mail (cf. reprendre_controles)."""
+    d'un contrôle précédent. La demande reste sur disque (« .en_cours »)
+    jusqu'à l'envoi du mail ; en cas d'échec elle devient « .a_repasser »,
+    gardée tant que GitHub ne l'a pas prise (cf. repasser_controles)."""
     try:
         with open(chemin, encoding="utf-8") as f:
             inputs = inputs_controle(json.load(f))
@@ -657,17 +679,13 @@ def executer_controle(chemin):
         return
     en_cours = chemin + ".en_cours"
     os.replace(chemin, en_cours)
-    os.utime(en_cours)
     mail_envoye, incidents = threading.Event(), []
-
-    def oublier():
-        if os.path.exists(en_cours):
-            os.remove(en_cours)
 
     def sur_ligne(ligne):
         if _RE_MAIL_CONTROLE_ENVOYE.match(ligne):
             mail_envoye.set()
-            oublier()
+            if not incidents and os.path.exists(en_cours):
+                os.remove(en_cours)
         elif _RE_INCIDENT_CONTROLE.match(ligne):
             incidents.append(ligne)
 
@@ -676,27 +694,30 @@ def executer_controle(chemin):
         [os.path.join(ICI, "bootstrap.py"), "download_stocks.py", *args],
         [os.path.join(ICI, "controle_stocks.py"), "j1.xlsx", "j.xlsx", *args, "--upload"],
     )
-    mettre_a_jour_code_seul()
-    work_dir = tempfile.mkdtemp(prefix="controle_stocks_")
-    env = {**os.environ,
-           # Jeton Google à part : aut_prep réécrit ~/.auto_prepa_token.json à
-           # chaque run, et le contrôle pourrait le lire à moitié écrit.
-           "HOME": work_dir, "PYTHONUSERBASE": site.getuserbase(),
-           "WORK_DIR": os.path.join(work_dir, "travail"),
-           "BDC_DIR": os.path.join(work_dir, "BDC"),
-           "BOOTSTRAP_LOCAL": "1", "PYTHONUNBUFFERED": "1"}
+    # Toujours le même dossier, vidé avant et après : rien ne reste (jeton
+    # Google compris) si le relais est coupé pendant un contrôle.
+    work_dir = os.path.join(DOSSIER_CONTROLES, "travail")
     debut = time.time()
     code = "erreur"
     try:
+        shutil.rmtree(work_dir, ignore_errors=True)
+        os.makedirs(work_dir)
+        env = {**os.environ,
+               # Jeton Google à part : aut_prep réécrit ~/.auto_prepa_token.json
+               # à chaque run, et le contrôle pourrait le lire à moitié écrit.
+               "HOME": work_dir, "PYTHONUSERBASE": site.getuserbase(),
+               "WORK_DIR": os.path.join(work_dir, "config"),
+               "BDC_DIR": os.path.join(work_dir, "BDC"),
+               "BOOTSTRAP_LOCAL": "1", "PYTHONUNBUFFERED": "1"}
         with open(fichier_log("-controle"), "w") as log:
             if not dependances_controle(log):
-                code = "modules Python manquants"
+                code = "pdftotext ou modules Python manquants"
             else:
                 for cmd in commandes:
                     code = lancer_horodate(
                         [sys.executable, *cmd], log, debut,
                         max(1, DUREE_MAX_CONTROLE_S - (time.time() - debut)),
-                        sur_ligne, cwd=work_dir, env=env)
+                        sur_ligne, cwd=work_dir, env=env, start_new_session=True)
                     if code != 0:
                         break
     except Exception as e:
@@ -706,37 +727,49 @@ def executer_controle(chemin):
     journal(f"contrôle de stock terminé : code {code} en {round(time.time() - debut)} s"
             + (f", {len(incidents)} incident(s)" if incidents else ""))
     if incidents or (code != 0 and not mail_envoye.is_set()):
-        controle_sur_github(inputs)
-    oublier()
+        os.replace(en_cours, chemin + ".a_repasser")
+        repasser_controles()
+    elif os.path.exists(en_cours):
+        os.remove(en_cours)
+    # Après le contrôle et non avant : pas de changement de code sous un run
+    # aut_prep pour rien, et la version récupérée sert au suivant.
+    mettre_a_jour_code_seul()
 
 
-def reprendre_controles():
-    """Au démarrage : un contrôle interrompu avant son mail (relais relancé,
-    Android) est repassé à GitHub, sauf s'il est trop ancien."""
+def repasser_controles():
+    """Repasse à GitHub les contrôles échoués. Sans réseau, la demande est
+    gardée pour l'essai suivant (boucle_controles), 6 h au plus."""
     for nom in sorted(os.listdir(DOSSIER_CONTROLES)):
-        if not nom.endswith(".en_cours"):
+        if not nom.endswith(".a_repasser"):
             continue
         chemin = os.path.join(DOSSIER_CONTROLES, nom)
-        recent = time.time() - os.path.getmtime(chemin) < AGE_MAX_CONTROLE_INTERROMPU_S
         try:
             with open(chemin, encoding="utf-8") as f:
                 inputs = inputs_controle(json.load(f))
         except Exception:
             inputs = None
+        if inputs is None or time.time() - os.path.getmtime(chemin) > AGE_MAX_CONTROLE_A_REPASSER_S:
+            journal("contrôle de stock à repasser illisible ou trop ancien : abandonné")
+        elif not controle_sur_github(inputs):
+            continue
         os.remove(chemin)
-        journal("contrôle de stock interrompu" + ("" if recent else " (trop ancien, abandonné)"))
-        if recent and inputs:
-            controle_sur_github(inputs)
 
 
 def boucle_controles(arret):
     os.makedirs(DOSSIER_CONTROLES, exist_ok=True)
-    try:
-        reprendre_controles()
-    except Exception as e:
-        journal(f"erreur inattendue (reprise du contrôle, {type(e).__name__})")
+    # Contrôle interrompu avant son mail (relais relancé, Android) : à repasser.
+    shutil.rmtree(os.path.join(DOSSIER_CONTROLES, "travail"), ignore_errors=True)
+    for nom in os.listdir(DOSSIER_CONTROLES):
+        if nom.endswith(".en_cours"):
+            journal("contrôle de stock interrompu")
+            chemin = os.path.join(DOSSIER_CONTROLES, nom)
+            os.replace(chemin, chemin.removesuffix(".en_cours") + ".a_repasser")
+    prochain_essai = 0.0
     while not arret.is_set():
         try:
+            if time.time() >= prochain_essai:
+                prochain_essai = time.time() + INTERVALLE_REPASSER_S
+                repasser_controles()
             for nom in sorted(os.listdir(DOSSIER_CONTROLES)):
                 if nom.endswith(".json"):
                     executer_controle(os.path.join(DOSSIER_CONTROLES, nom))
