@@ -74,6 +74,9 @@ function resolveDate(mode, customDate, allowedModes) {
 const WORKFLOWS = {
   controle_stocks: {
     file: 'controle_stocks.yml',
+    // Exécuté par le téléphone (relais_telephone.py), GitHub en secours.
+    cheminTelephone: '/controle',
+    aVerifier: 'tes mails',
     label: 'Contrôle Stocks',
     buildInputs(params) {
       const jours = /^[1-7]$/.test(String(params.jours || '')) ? String(params.jours) : '1';
@@ -158,6 +161,7 @@ const WORKFLOWS = {
     file: 'deplacer_commandes.yml',
     // Exécuté par le téléphone (relais_telephone.py), GitHub en secours.
     cheminTelephone: '/deplacer',
+    aVerifier: 'sur Drive',
     label: 'Déplacer commandes',
     buildInputs(params) {
       const numeros = (String(params.numeros || '').match(/\d{6,}/g) || []).filter(
@@ -258,7 +262,8 @@ function appelTelephone(env, chemin, options) {
  *  - 'accepte'   : il s'en charge (et repasse lui-même à GitHub en cas d'échec) ;
  *  - 'refuse'    : il n'a rien pris (absent, muet, refus 4xx) → GitHub ;
  *  - 'incertain' : demande envoyée sans confirmation. Ne pas la rejouer sur
- *    GitHub : un « lendemain » forcé serait appliqué deux fois.
+ *    GitHub : un « lendemain » forcé serait appliqué deux fois, un contrôle
+ *    de stock enverrait deux mails.
  * D'où le test préalable par /sante, qui ne lance rien.
  */
 async function confierAuTelephone(env, chemin, inputs) {
@@ -759,7 +764,7 @@ export default {
             ? json({ ok: true, message: `${workflow.label} lancé sur le téléphone ✅ — ${built.detail}.` })
             : json({
               ok: false,
-              message: "Le téléphone n'a pas confirmé la demande : vérifie sur Drive avant de relancer.",
+              message: `Le téléphone n'a pas confirmé la demande : vérifie ${workflow.aVerifier} avant de relancer.`,
             }, 502);
         }
       }

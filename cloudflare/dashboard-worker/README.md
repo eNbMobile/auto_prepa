@@ -8,7 +8,7 @@ Les workflows disponibles sur la page :
 
 | Carte | Workflow | Choix proposés |
 | --- | --- | --- |
-| **Contrôle Stocks** | `controle_stocks.yml` | jours cumulés (1 à 7) + dernier jour de ventes (automatique, aujourd'hui, hier, avant-hier, ou date saisie) |
+| **Contrôle Stocks** | téléphone (`relais_telephone.py`), `controle_stocks.yml` en secours | jours cumulés (1 à 7) + dernier jour de ventes (automatique, aujourd'hui, hier, avant-hier, ou date saisie) |
 | **Anticipation Commandes** | `anticipation_commandes.yml` | commandes du jour, de demain, ou date saisie |
 | **Générer Ventes** | `generer_ventes.yml` | aujourd'hui, hier, avant-hier, ou date saisie |
 | **Calculer Stocks Insuffisants** | `calculer_stocks_insuffisants.yml` | jours de ventes : par défaut **aujourd'hui + toutes les commandes futures (jusqu'à J+7, le client ne peut pas commander au-delà)**, ou dates saisies (`JJ/MM/AAAA`, plusieurs séparées par un espace) + nom du fichier J1 (défaut `j1.xlsx`) + seuil (défaut **2**, ou 3, 4, 5) : stock du jour moins les ventes de ces jours, envoie le PDF des stocks insuffisants (stock du matin, ventes prévisionnelles, stock restant) par mail aux deux adresses du contrôle de stocks, puis dépose le fichier J1 dans MobUDrive_Bons sous le nom `stock.xlsx` (l'ancien part à la corbeille) |

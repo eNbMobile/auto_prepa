@@ -19,7 +19,10 @@ workflow_dispatch) avant de passer par GitHub. Ce service :
     GitHub (repository_dispatch) en cas d'échec ;
   - exécute les demandes de la carte « Déplacer commandes » du tableau de bord
     (POST /deplacer, mêmes paramètres que deplacer_commandes.yml), et repasse
-    à ce workflow les seules commandes qui n'ont pas abouti.
+    à ce workflow les seules commandes qui n'ont pas abouti ;
+  - exécute les contrôles de stock lancés du tableau de bord (POST /controle,
+    mêmes paramètres que controle_stocks.yml), repassés à ce workflow en cas
+    d'échec.
 
 Configuration (variables d'environnement, chargées depuis ~/.auto_prepa.env
 par telephone/lancer.sh) : GOOGLE_TOKEN_JSON, DRIVE_CONFIG_FOLDER_ID, GH_PAT,
@@ -34,6 +37,7 @@ import os
 import queue
 import re
 import shutil
+import site
 import subprocess
 import sys
 import tempfile
@@ -58,6 +62,9 @@ SCRIPTS_ANTICIPATION = {
 }
 DOSSIER_DEPLACEMENTS = os.path.join(DOSSIER_ETAT, "deplacements")
 DUREE_MAX_DEPLACEMENT_S = 10 * 60   # timeout-minutes de deplacer_commandes.yml
+DOSSIER_CONTROLES = os.path.join(DOSSIER_ETAT, "controles")
+DUREE_MAX_CONTROLE_S = 20 * 60      # timeout-minutes de controle_stocks.yml
+AGE_MAX_CONTROLE_INTERROMPU_S = 3600
 DUREE_MAX_ANTICIPATION_S = 10 * 60  # timeout-minutes des workflows d'anticipation
 DUREE_MAX_RUN_S = 15 * 60          # timeout-minutes du job GitHub
 INTERVALLE_BATTEMENT_S = 60
@@ -502,36 +509,44 @@ def boucle_anticipation(arret):
 _RE_COMMANDE_OK = re.compile(r"\s*OK\s+BonDeCommande_(\d+)\.pdf")
 
 
-def deposer_deplacement(demande):
+def deposer_demande(dossier, demande):
     """Inscrit la demande dans la file sur disque (gardée si le relais
     redémarre avant de l'avoir traitée)."""
-    os.makedirs(DOSSIER_DEPLACEMENTS, exist_ok=True)
-    chemin = os.path.join(DOSSIER_DEPLACEMENTS, f"{time.time_ns()}.json")
+    os.makedirs(dossier, exist_ok=True)
+    chemin = os.path.join(dossier, f"{time.time_ns()}.json")
     with open(chemin + ".tmp", "w", encoding="utf-8") as f:
         json.dump(demande, f)
     os.replace(chemin + ".tmp", chemin)
 
 
-def deplacement_sur_github(inputs):
-    """Secours : deplacer_commandes.yml, par le worker (son jeton GitHub),
-    sinon directement avec GH_PAT."""
+def deposer_deplacement(demande):
+    deposer_demande(DOSSIER_DEPLACEMENTS, demande)
+
+
+def workflow_sur_github(nom, chemin_worker, fichier, inputs):
+    """Secours : le workflow fichier, par le worker (son jeton GitHub), sinon
+    directement avec GH_PAT."""
     essais = (
-        ("worker", url_worker("/secours-deplacement"), {"inputs": inputs}, None),
-        ("direct", f"https://api.github.com/repos/{DEPOT}/actions/workflows/deplacer_commandes.yml/dispatches",
+        ("worker", url_worker(chemin_worker), {"inputs": inputs}, None),
+        ("direct", f"https://api.github.com/repos/{DEPOT}/actions/workflows/{fichier}/dispatches",
          {"ref": "main", "inputs": inputs},
          {"Authorization": f"Bearer {os.environ.get('GH_PAT', '')}",
           "Accept": "application/vnd.github+json"}),
     )
-    for nom, url, corps, entetes in essais:
+    for voie, url, corps, entetes in essais:
         try:
             reponse = _post(url, corps, entetes)
-            journal(f"déplacement repassé à GitHub ({nom}) : HTTP {reponse.status}")
+            journal(f"{nom} repassé à GitHub ({voie}) : HTTP {reponse.status}")
             return True
         except urllib.error.HTTPError as e:
-            journal(f"déplacement non repassé à GitHub ({nom}, HTTP {e.code})")
+            journal(f"{nom} non repassé à GitHub ({voie}, HTTP {e.code})")
         except Exception as e:
-            journal(f"déplacement non repassé à GitHub ({nom}, {type(e).__name__})")
+            journal(f"{nom} non repassé à GitHub ({voie}, {type(e).__name__})")
     return False
+
+
+def deplacement_sur_github(inputs):
+    return workflow_sur_github("déplacement", "/secours-deplacement", "deplacer_commandes.yml", inputs)
 
 
 def executer_deplacement(chemin):
@@ -588,6 +603,148 @@ def boucle_deplacements(arret):
         arret.wait(1)
 
 
+# ── Contrôle de stock (carte du tableau de bord) ────────────────────────────
+
+MODULES_CONTROLE = "import googleapiclient, google.oauth2, openpyxl, reportlab, PIL"
+_RE_MAIL_CONTROLE_ENVOYE = re.compile(r"\s*Email envoyé\.")
+# Incidents que les scripts signalent sans s'arrêter (code 0) : mail non parti
+# ou données incomplètes. Personne ne lit les logs du téléphone → GitHub.
+_RE_INCIDENT_CONTROLE = re.compile(
+    r"\s*(Email (LGV )?échoué|Gmail inaccessible|Drive inaccessible|PDF ignoré"
+    r"|_lire_config_drive\(|Erreur téléchargement Drive BDC)")
+
+
+def inputs_controle(demande):
+    """Paramètres de controle_stocks.yml vérifiés, ou None s'ils sont invalides."""
+    if not isinstance(demande, dict):
+        return None
+    jours, date = str(demande.get("jours") or "1"), str(demande.get("date") or "")
+    if not re.fullmatch(r"[1-7]", jours) or not re.fullmatch(r"(\d{2}/\d{2}/\d{4})?", date):
+        return None
+    return {"jours": jours, "date": date}
+
+
+def controle_sur_github(inputs):
+    return workflow_sur_github("contrôle de stock", "/secours-controle", "controle_stocks.yml", inputs)
+
+
+def dependances_controle(log):
+    """Vrai si les modules Python du contrôle sont là (installés au besoin)."""
+    def presents():
+        return subprocess.run([sys.executable, "-c", MODULES_CONTROLE], stdout=log,
+                              stderr=subprocess.STDOUT, timeout=120).returncode == 0
+    if presents():
+        return True
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-r",
+                    os.path.join(ICI, "requirements.txt")],
+                   stdout=log, stderr=subprocess.STDOUT, timeout=300)
+    return presents()
+
+
+def executer_controle(chemin):
+    """Exécute une demande comme controle_stocks.yml, dans un dossier neuf :
+    stocks, bons de commande et ventes sont toujours repris de Drive, jamais
+    d'un contrôle précédent. Pendant l'exécution, la demande reste sur disque
+    en « .en_cours » jusqu'à l'envoi du mail (cf. reprendre_controles)."""
+    try:
+        with open(chemin, encoding="utf-8") as f:
+            inputs = inputs_controle(json.load(f))
+    except Exception:
+        inputs = None
+    if inputs is None:
+        journal("demande de contrôle de stock illisible : ignorée")
+        os.remove(chemin)
+        return
+    en_cours = chemin + ".en_cours"
+    os.replace(chemin, en_cours)
+    os.utime(en_cours)
+    mail_envoye, incidents = threading.Event(), []
+
+    def oublier():
+        if os.path.exists(en_cours):
+            os.remove(en_cours)
+
+    def sur_ligne(ligne):
+        if _RE_MAIL_CONTROLE_ENVOYE.match(ligne):
+            mail_envoye.set()
+            oublier()
+        elif _RE_INCIDENT_CONTROLE.match(ligne):
+            incidents.append(ligne)
+
+    args = ["--jours", inputs["jours"]] + (["--date", inputs["date"]] if inputs["date"] else [])
+    commandes = (
+        [os.path.join(ICI, "bootstrap.py"), "download_stocks.py", *args],
+        [os.path.join(ICI, "controle_stocks.py"), "j1.xlsx", "j.xlsx", *args, "--upload"],
+    )
+    mettre_a_jour_code_seul()
+    work_dir = tempfile.mkdtemp(prefix="controle_stocks_")
+    env = {**os.environ,
+           # Jeton Google à part : aut_prep réécrit ~/.auto_prepa_token.json à
+           # chaque run, et le contrôle pourrait le lire à moitié écrit.
+           "HOME": work_dir, "PYTHONUSERBASE": site.getuserbase(),
+           "WORK_DIR": os.path.join(work_dir, "travail"),
+           "BDC_DIR": os.path.join(work_dir, "BDC"),
+           "BOOTSTRAP_LOCAL": "1", "PYTHONUNBUFFERED": "1"}
+    debut = time.time()
+    code = "erreur"
+    try:
+        with open(fichier_log("-controle"), "w") as log:
+            if not dependances_controle(log):
+                code = "modules Python manquants"
+            else:
+                for cmd in commandes:
+                    code = lancer_horodate(
+                        [sys.executable, *cmd], log, debut,
+                        max(1, DUREE_MAX_CONTROLE_S - (time.time() - debut)),
+                        sur_ligne, cwd=work_dir, env=env)
+                    if code != 0:
+                        break
+    except Exception as e:
+        code = type(e).__name__
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+    journal(f"contrôle de stock terminé : code {code} en {round(time.time() - debut)} s"
+            + (f", {len(incidents)} incident(s)" if incidents else ""))
+    if incidents or (code != 0 and not mail_envoye.is_set()):
+        controle_sur_github(inputs)
+    oublier()
+
+
+def reprendre_controles():
+    """Au démarrage : un contrôle interrompu avant son mail (relais relancé,
+    Android) est repassé à GitHub, sauf s'il est trop ancien."""
+    for nom in sorted(os.listdir(DOSSIER_CONTROLES)):
+        if not nom.endswith(".en_cours"):
+            continue
+        chemin = os.path.join(DOSSIER_CONTROLES, nom)
+        recent = time.time() - os.path.getmtime(chemin) < AGE_MAX_CONTROLE_INTERROMPU_S
+        try:
+            with open(chemin, encoding="utf-8") as f:
+                inputs = inputs_controle(json.load(f))
+        except Exception:
+            inputs = None
+        os.remove(chemin)
+        journal("contrôle de stock interrompu" + ("" if recent else " (trop ancien, abandonné)"))
+        if recent and inputs:
+            controle_sur_github(inputs)
+
+
+def boucle_controles(arret):
+    os.makedirs(DOSSIER_CONTROLES, exist_ok=True)
+    try:
+        reprendre_controles()
+    except Exception as e:
+        journal(f"erreur inattendue (reprise du contrôle, {type(e).__name__})")
+    while not arret.is_set():
+        try:
+            for nom in sorted(os.listdir(DOSSIER_CONTROLES)):
+                if nom.endswith(".json"):
+                    executer_controle(os.path.join(DOSSIER_CONTROLES, nom))
+        except Exception as e:
+            journal(f"erreur inattendue (contrôle de stock, {type(e).__name__})")
+        arret.wait(1)
+
+
 # ── Serveur HTTP ─────────────────────────────────────────────────────────────
 
 def jeton_valide(entete, attendu):
@@ -610,7 +767,7 @@ def creer_gestionnaire(file_runs):
             self._repondre(200 if self.path == "/sante" else 404)
 
         def do_POST(self):
-            if self.path not in ("/lancer", "/deplacer"):
+            if self.path not in ("/lancer", "/deplacer", "/controle"):
                 return self._repondre(404)
             if not jeton_valide(self.headers.get("Authorization"), os.environ.get("TELEPHONE_TOKEN", "")):
                 return self._repondre(403)
@@ -623,6 +780,12 @@ def creer_gestionnaire(file_runs):
                 if not isinstance(demande, dict) or not re.search(r"\d{6,}", str(demande.get("numeros") or "")):
                     return self._repondre(400)
                 deposer_deplacement(demande)
+                return self._repondre(202)
+            if self.path == "/controle":
+                inputs = inputs_controle(demande)
+                if inputs is None:
+                    return self._repondre(400)
+                deposer_demande(DOSSIER_CONTROLES, inputs)
                 return self._repondre(202)
             # Un run déjà en file couvrira aussi celui-ci (il relit toute la
             # boîte Gmail) : inutile d'en empiler plusieurs.
@@ -660,6 +823,7 @@ def main():
     threading.Thread(target=boucle_runs, args=(file_runs, arret), daemon=True).start()
     threading.Thread(target=boucle_anticipation, args=(arret,), daemon=True).start()
     threading.Thread(target=boucle_deplacements, args=(arret,), daemon=True).start()
+    threading.Thread(target=boucle_controles, args=(arret,), daemon=True).start()
     serveur = ThreadingHTTPServer(("127.0.0.1", PORT), creer_gestionnaire(file_runs))
     journal(f"relais prêt sur le port {PORT}")
     try:

@@ -61,6 +61,12 @@ aussi sur le téléphone (file `~/.auto_prepa/deplacements/`) ; s'il ne répond
 pas, ou pour les commandes en erreur, `deplacer_commandes.yml` prend le relais
 sur GitHub. Le déplacement effectif du soir reste dans `routine_soir.yml`.
 
+La carte **Contrôle Stocks** s'exécute aussi sur le téléphone (file
+`~/.auto_prepa/controles/`), dans un dossier neuf : stocks, bons de commande,
+ventes et config sont repris de Drive à chaque fois. Si le téléphone ne répond
+pas, si le contrôle échoue, si le mail ne part pas ou si le relais est coupé
+avant son envoi, `controle_stocks.yml` prend le relais sur GitHub.
+
 Après une modification de `relais_telephone.py`, relancer le relais :
 `git -C ~/auto_prepa pull --ff-only && ~/.termux/boot/auto_prepa.sh`.
 
@@ -71,5 +77,6 @@ refuse l'accès, nouvel essai 6 h plus tard au plus tôt. Journal :
 `~/.auto_prepa/visuels/visuels.log`.
 
 Journaux : `~/.auto_prepa/relais.log` (service) et `~/.auto_prepa/logs/`
-(un fichier par run, `-anticipation` pour l'anticipation, `-deplacement` pour les déplacements, gardés sur le
+(un fichier par run, `-anticipation` pour l'anticipation, `-deplacement` pour les déplacements,
+`-controle` pour les contrôles de stock, gardés sur le
 téléphone uniquement).

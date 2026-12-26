@@ -366,3 +366,98 @@ def test_deplacer_par_http(monkeypatch, tmp_path):
         assert file_runs.empty()
     finally:
         serveur.shutdown()
+
+
+# ── Contrôle de stock ────────────────────────────────────────────────────────
+
+FAUX_BOOTSTRAP = """
+import os, sys
+open("j.xlsx", "w").close()
+print("bootstrap", sys.argv[1:])
+"""
+FAUX_CONTROLE = """
+import os, sys
+print("controle", sys.argv[1:], os.path.exists("j.xlsx"))
+print("isole", all(os.environ[v].startswith(os.getcwd()) for v in ("HOME", "WORK_DIR", "BDC_DIR")))
+print("  Email envoyé.")
+"""
+
+
+def _controle(monkeypatch, tmp_path, script, inputs={"jours": "2", "date": "24/12/2026"}):
+    (tmp_path / "bootstrap.py").write_text(FAUX_BOOTSTRAP)
+    (tmp_path / "controle_stocks.py").write_text(script)
+    monkeypatch.setattr(rt, "ICI", str(tmp_path))
+    monkeypatch.setattr(rt, "DOSSIER_LOGS", str(tmp_path / "logs"))
+    monkeypatch.setattr(rt, "DOSSIER_CONTROLES", str(tmp_path / "file"))
+    monkeypatch.setattr(rt, "mettre_a_jour_code", lambda: None)
+    monkeypatch.setattr(rt, "dependances_controle", lambda log: True)
+    github = []
+    monkeypatch.setattr(rt, "controle_sur_github", github.append)
+    rt.deposer_demande(rt.DOSSIER_CONTROLES, inputs)
+    rt.executer_controle(str(next((tmp_path / "file").iterdir())))
+    assert list((tmp_path / "file").iterdir()) == []
+    return github, next((tmp_path / "logs").glob("*-controle.log")).read_text()
+
+
+def test_controle_execute_sur_le_telephone(monkeypatch, tmp_path):
+    github, log = _controle(monkeypatch, tmp_path, FAUX_CONTROLE)
+    assert github == []
+    assert "bootstrap ['download_stocks.py', '--jours', '2', '--date', '24/12/2026']" in log
+    assert ("controle ['j1.xlsx', 'j.xlsx', '--jours', '2', '--date', '24/12/2026', '--upload'] True") in log
+    assert "isole True" in log
+
+
+def test_controle_sans_date(monkeypatch, tmp_path):
+    _, log = _controle(monkeypatch, tmp_path, FAUX_CONTROLE, {"jours": "1"})
+    assert "['j1.xlsx', 'j.xlsx', '--jours', '1', '--upload']" in log
+
+
+@pytest.mark.parametrize("script, attendu", [
+    ("import sys; sys.exit(1)", 1),
+    ("print('  Email échoué : HttpError')", 1),                        # code 0, mail non parti
+    ("print('  Drive inaccessible : x'); print('  Email envoyé.')", 1),  # données incomplètes
+    ("import sys; print('  Email envoyé.'); sys.exit(1)", 0),          # pas de second mail
+    ("print('rien à signaler')", 0),
+])
+def test_controle_repasse_a_github(monkeypatch, tmp_path, script, attendu):
+    github, _ = _controle(monkeypatch, tmp_path, script)
+    assert github == [{"jours": "2", "date": "24/12/2026"}] * attendu
+
+
+def test_controle_interrompu_repasse_a_github_au_demarrage(monkeypatch, tmp_path):
+    import os
+    monkeypatch.setattr(rt, "DOSSIER_CONTROLES", str(tmp_path))
+    github = []
+    monkeypatch.setattr(rt, "controle_sur_github", github.append)
+    (tmp_path / "1.json.en_cours").write_text('{"jours": "1", "date": ""}')
+    (tmp_path / "2.json.en_cours").write_text('{"jours": "7", "date": ""}')
+    os.utime(tmp_path / "2.json.en_cours", (0, 0))   # trop ancien
+    (tmp_path / "3.json").write_text('{"jours": "3"}')
+    rt.reprendre_controles()
+    assert github == [{"jours": "1", "date": ""}]
+    assert [p.name for p in tmp_path.iterdir()] == ["3.json"]
+
+
+def test_controle_par_http(monkeypatch, tmp_path):
+    monkeypatch.setattr(rt, "DOSSIER_CONTROLES", str(tmp_path))
+    serveur, file_runs = _serveur(monkeypatch)
+
+    def envoyer(jeton, corps):
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{serveur.server_port}/controle", data=json.dumps(corps).encode(),
+            headers={"Authorization": f"Bearer {jeton}"})
+        try:
+            return urllib.request.urlopen(req, timeout=5).status
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    try:
+        assert envoyer("mauvais", {"jours": "1"}) == 403
+        for invalide in ({"jours": "8"}, {"jours": "1", "date": "24/12"}, ["1"]):
+            assert envoyer("secret", invalide) == 400
+        assert list(tmp_path.iterdir()) == []
+        assert envoyer("secret", {"jours": "1"}) == 202
+        assert json.loads(next(tmp_path.iterdir()).read_text()) == {"jours": "1", "date": ""}
+        assert file_runs.empty()
+    finally:
+        serveur.shutdown()
