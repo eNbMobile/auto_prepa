@@ -36,6 +36,7 @@ import journal_runs
 import livraison_drive
 import moteur_ombre
 import prepa_drive_degrade
+import redemarrage_relais
 import verif_avoirs
 import visuels_coursesu
 
@@ -3288,9 +3289,14 @@ def _prechauffer():
     if MOTEUR_PREPA == "python" and not config_manquante():
         _TABLES_MOTEUR = prepa_drive_degrade.charger_tables(WORK_DIR)
     print("[jalon] prechargement pret", flush=True)
-    if not sys.stdin.readline().strip():
+    # En attendant : relais redemarre si son code a change et qu'il est inactif.
+    depart = redemarrage_relais.surveiller()
+    signal_depart = sys.stdin.readline().strip()
+    depart.set()
+    if not signal_depart:
         sys.exit(0)
     print("[jalon] depart", flush=True)
+    print(f"  relais : {redemarrage_relais.etat()}")
     return creds
 
 
