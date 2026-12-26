@@ -68,12 +68,13 @@ ventes et config sont repris de Drive à chaque fois. Si le téléphone ne répo
 pas, si le contrôle échoue, si le mail ne part pas ou si le relais est coupé
 avant son envoi, `controle_stocks.yml` prend le relais sur GitHub.
 
-**Routine du soir, Ajouter nomenclature, Calculer Stocks Insuffisants, Cumul
-Ventes Semaine et Manquants** s'exécutent aussi sur le téléphone (files
-`~/.auto_prepa/taches/<nom>/`). La routine du soir (lundi à samedi, 21 h) et le
-cumul de la semaine (dimanche, 23 h) sont lancés directement par le planning du
+**Anticipation Commandes, Routine du soir, Ajouter nomenclature, Calculer Stocks
+Insuffisants, Cumul Ventes Semaine et Manquants** s'exécutent aussi sur le téléphone (files
+`~/.auto_prepa/taches/<nom>/`). L'anticipation (lundi à vendredi 5 h 59, samedi
+4 h 59), la routine du soir (lundi à samedi, 21 h) et le cumul de la semaine (dimanche, 23 h) sont lancés directement par le planning du
 worker `gmailpush` (`PLANNING`), sans run GitHub ; GitHub ne les exécute que si le
-téléphone ne répond pas. Lancé à la main sur GitHub, le workflow propose d'abord la tâche au téléphone
+téléphone ne répond pas. Pour l'anticipation, le worker vérifie en plus que le
+téléphone va au bout (`GET /etat/<demande>`), sinon GitHub l'envoie. Lancé à la main sur GitHub, le workflow propose d'abord la tâche au téléphone
 (`confier_telephone.py`), et ne l'exécute lui-même que si le téléphone ne la
 prend pas. Une tâche qui échoue ou est interrompue est repassée à GitHub ; pour
 la routine du soir, seulement les étapes en échec. L'étape « Alerte R2 » demande

@@ -193,7 +193,10 @@ class TestEnvoiAnticipation(unittest.TestCase):
             return chemin
         _patch(ac, "generer_pdf_jour", _generer)
         _patch(ap, "archiver_resultat_anticipation_drive", lambda *a: True)
-        _patch(ac, "_envoyer_email_resultat", lambda *a: True)
+        self.brouillon = ENVOYE
+        self.mails = []
+        _patch(ac, "telecharger_texte_dossier", lambda *a: (self.brouillon, "id"))
+        _patch(ac, "_envoyer_email_resultat", lambda *a: self.mails.append(1) or True)
         _patch(ac, "_maj_fichier_commandes_envoyees",
                lambda d, commandes, mm, jj: self.envoyees.extend(commandes))
         _patch(ac, "_archiver_contenu_envoye",
@@ -219,6 +222,34 @@ class TestEnvoiAnticipation(unittest.TestCase):
         self.assertEqual(self.archives, [ENVOYE])
         self.assertEqual(self.reinit, [ENVOYE])
         self.assertEqual(self.alertes_arrivees, ["55376672"])
+
+    def test_deja_envoyee_par_un_autre_lancement(self):
+        # Telephone et GitHub en meme temps : le premier a vide le brouillon.
+        for brouillon in (None, "#CDE:55376672\n"):
+            self.brouillon = brouillon
+            ac.main()
+        self.assertEqual((self.mails, self.envoyees, self.reinit), ([], [], []))
+
+    def test_brouillon_illisible_avant_l_envoi_on_envoie(self):
+        def _panne(*a):
+            raise TimeoutError("timed out")
+        self._patch(ac, "telecharger_texte_dossier", _panne)
+        ac.main()
+        self.assertEqual((self.mails, self.reinit), ([1], [ENVOYE]))
+
+    def test_pdf_archive_en_dernier_et_tel_qu_envoye(self):
+        # Le nettoyage regenere puis supprime un PDF du meme nom.
+        def _reinit(d, f, jj, mm, contenu):
+            os.remove(os.path.join(ap.WORK_DIR, f"anticipation_{jj}.pdf"))
+            self.reinit.append(contenu)
+            return [], []
+        vus = []
+        self._patch(ac, "_reinitialiser_dossier_jour_anticipation", _reinit)
+        self._patch(ap, "archiver_resultat_anticipation_drive",
+                    lambda d, chemin, mm, jj: vus.append(
+                        (len(self.reinit), open(chemin, "rb").read())) or True)
+        ac.main()
+        self.assertEqual(vus, [(1, b"%PDF")])
 
     def test_rien_a_envoyer_sans_produit(self):
         self._patch(ac, "appliquer_annulations_jour",

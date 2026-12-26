@@ -55,9 +55,9 @@
  *  - le garde-fou anti-blocage (alarme) relance toujours sur GitHub : si un
  *    cycle confié au téléphone ne s'est jamais terminé, on ne le lui redonne pas.
  *
- * Déclencheurs planifiés (wrangler.toml) : routine du soir et cumul de la
- * semaine (PLANNING, directement sur le téléphone, GitHub en secours) et
- * renouvellement quotidien de la surveillance Gmail (gmail_watch.yml). Le filet de sécurité toutes les
+ * Déclencheurs planifiés (wrangler.toml) : anticipation du matin, routine
+ * du soir et cumul de la semaine (PLANNING, directement sur le téléphone,
+ * GitHub en secours) et renouvellement quotidien de la surveillance Gmail (gmail_watch.yml). Le filet de sécurité toutes les
  * 10 minutes est désactivé (cron retiré de wrangler.toml) mais reste géré
  * ici s'il est réactivé.
  */
@@ -86,16 +86,22 @@ const SECOURS_GITHUB = true;
 // nom que leur workflow GitHub.
 const TACHES = new Set([
   'routine_soir', 'ajouter_nomenclature', 'calculer_stocks_insuffisants',
-  'cumul_ventes_semaine', 'manquants',
+  'cumul_ventes_semaine', 'manquants', 'anticipation_commandes',
 ]);
 
 // Tâches lancées à heure fixe, heure de Paris (jours : 0 = dimanche).
-const CRON_PLANNING = '0 19-22 * * *';
+// surveiller : tâche urgente, reprise par GitHub si le téléphone lâche en route.
+// Réservé aux tâches sans risque de doublon : l'anticipation vide son brouillon
+// une fois le mail parti, un second passage n'envoie rien.
+const CRONS_PLANNING = ['59 2-4 * * *', '0 19-22 * * *'];
 const PLANNING = [
+  { nom: 'anticipation_commandes', jours: [1, 2, 3, 4, 5], heure: 5, surveiller: true },
+  { nom: 'anticipation_commandes', jours: [6], heure: 4, surveiller: true },
   { nom: 'routine_soir', jours: [1, 2, 3, 4, 5, 6], heure: 21 },
   { nom: 'cumul_ventes_semaine', jours: [0], heure: 23 },
 ];
 const PAUSE_ESSAIS_MS = 10 * 1000;
+const PAUSE_SURVEILLANCE_MS = 30 * 1000; // 20 fois, soit 10 min au plus
 // Tant que l'ancien cronjob externe n'est pas désactivé, la même tâche arrive
 // deux fois à quelques secondes d'écart : la seconde est ignorée.
 const DELAI_DOUBLON_MS = 5 * 60 * 1000;
@@ -113,8 +119,34 @@ function tachesPrevues(instant) {
     .map((t) => t.nom);
 }
 
-/** Vrai si la tâche n'a pas déjà été lancée par l'autre déclencheur (planning ou cronjob). */
+/** Vrai quand le téléphone a fini la tâche (ou l'a repassée à GitHub), faux
+ *  s'il est muet 2 min ou n'a pas fini en 10 min. */
+async function tacheFinie(env, id) {
+  let muet = 0;
+  for (let tour = 0; tour < 20 && muet < 4; tour++) {
+    await pause(PAUSE_SURVEILLANCE_MS);
+    try {
+      const reponse = await Promise.race([
+        new Promise((_, refus) => setTimeout(() => refus(new Error('délai')), DELAI_REPONSE_RELAIS_MS)),
+        env.TELEPHONE.fetch(URL_TELEPHONE.replace('/lancer', `/etat/${id}`), {
+          headers: { Authorization: `Bearer ${env.RELAIS_TOKEN || ''}` },
+        }),
+      ]);
+      if (reponse.status === 200) return true;
+      muet = reponse.status === 202 ? 0 : muet + 1;
+    } catch {
+      muet += 1;
+    }
+  }
+  return false;
+}
+
+const surveillee = (nom) => PLANNING.some((t) => t.nom === nom && t.surveiller);
+
+/** Vrai si la tâche n'a pas déjà été lancée par l'autre déclencheur (planning ou cronjob).
+ *  Une tâche surveillée passe toujours : un second passage n'envoie rien. */
 async function prendre(env, nom, id) {
+  if (surveillee(nom)) return true;
   try {
     return (await (await debounce(env).fetch('https://debounce/prendre', {
       method: 'POST', body: JSON.stringify({ nom, id }),
@@ -141,8 +173,11 @@ async function lancerPlanifiee(env, nom, instant) {
     if (essai) await pause(PAUSE_ESSAIS_MS);
     etat = await confierTache(env, nom, {}, id);
     console.log(`${nom} (planning) proposé au téléphone : ${etat}`);
-    if (etat === 'accepte') return;
-    if (etat === 'refuse') break;
+    if (etat === 'accepte') {
+      if (!surveillee(nom) || await tacheFinie(env, id)) return;
+      console.log(`${nom} : pas terminé sur le téléphone`);
+    }
+    if (etat === 'accepte' || etat === 'refuse') break;
     if (etat === 'incertain') essais = 8;
   }
   for (let essai = 0; essai < 5; essai++) {
@@ -565,7 +600,7 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
-    if (event.cron === CRON_PLANNING) {
+    if (CRONS_PLANNING.includes(event.cron)) {
       await Promise.all(tachesPrevues(event.scheduledTime)
         .map((nom) => lancerPlanifiee(env, nom, event.scheduledTime)));
     } else if (event.cron === '17 3 * * *') {

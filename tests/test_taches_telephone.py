@@ -19,10 +19,11 @@ ICI = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FAUX = """
 import os, sys
 nom = os.path.basename(sys.argv[1] if sys.argv[0].endswith("bootstrap.py") else sys.argv[0])
-print("lance", nom, sys.argv[2:])
+print("lance", nom, sys.argv[2:] if sys.argv[0].endswith("bootstrap.py") else sys.argv[1:])
 assert os.environ["HOME"] == os.getcwd() and "GH_PAT" not in os.environ
 echecs = os.environ.get("ECHECS", "").split()
 if nom + ":mail" in echecs: print("  Email envoyé.")
+if nom + ":anticipation" in echecs: print("  Email anticipation envoye.")
 if nom + ":incident" in echecs: print("  Upload Archives/VMS/ échoué : x")
 sys.exit(1 if nom in echecs else 0)
 """
@@ -30,7 +31,7 @@ sys.exit(1 if nom in echecs else 0)
 
 @pytest.fixture
 def env(monkeypatch, tmp_path):
-    for nom in ("bootstrap.py", "deplacer_commandes_attente.py"):
+    for nom in ("bootstrap.py", "deplacer_commandes_attente.py", "anticipation_commandes.py"):
         (tmp_path / nom).write_text(FAUX)
     (tmp_path / "jours_fermes.py").write_text("import os, sys; sys.exit(int(os.environ.get('FERME', 1)))")
     monkeypatch.setattr(rt, "ICI", str(tmp_path))
@@ -219,6 +220,8 @@ def test_reprises_espacees(env):
     ("cumul_ventes_semaine", {"date": "20/12/2026"},
      ("cumul_ventes_semaine.py", "['--date', '20/12/2026']")),
     ("manquants", {"secours": False}, ("manquants.py", "[]")),
+    ("anticipation_commandes", {"date": "28/12/2026"},
+     ("anticipation_commandes.py", "['--date', '28/12/2026']")),
 ])
 def test_taches_simples(env, monkeypatch, nom, demande, attendu):
     assert _lancer(env, nom, demande) == ([attendu], [])
@@ -237,11 +240,45 @@ def test_parametres_transmis_a_github_existent_dans_le_workflow():
         exemple = {"gencod": "1", "code": "0" * 18}
         assert {*rt.inputs_tache(nom, exemple), "secours"} == entrees
         execution = next(j for n, j in wf["jobs"].items() if n != "telephone")
-        assert execution["timeout-minutes"] * 60 == rt.TACHES[nom]
+        if nom == "anticipation_commandes":   # GitHub doit pouvoir la reprendre vite
+            assert rt.TACHES[nom] < 10 * 60
+        else:
+            assert execution["timeout-minutes"] * 60 == rt.TACHES[nom]
     assert {f"taches/{n}" for n in rt.TACHES} <= set(redemarrage_relais.FILES)
     with open(os.path.join(ICI, "cloudflare/gmail-push-worker/src/index.js"), encoding="utf-8") as f:
         bloc = re.search(r"const TACHES = new Set\(\[(.*?)\]\)", f.read(), re.S).group(1)
     assert set(re.findall(r"'(\w+)'", bloc)) == set(rt.TACHES)
+
+
+@pytest.mark.parametrize("echecs, repasse", [
+    ("anticipation_commandes.py", True),
+    ("anticipation_commandes.py anticipation_commandes.py:anticipation", False),   # mail parti
+    ("anticipation_commandes.py:incident", False),   # incident sans effet sur l'envoi
+])
+def test_anticipation_repassee_seulement_sans_mail(env, monkeypatch, echecs, repasse):
+    monkeypatch.setenv("ECHECS", echecs)
+    assert bool(_lancer(env, "anticipation_commandes")[1]) == repasse
+
+
+def test_etat_d_une_demande(env, monkeypatch):
+    tmp_path, _ = env
+    nom, dossier = "anticipation_commandes", tmp_path / "taches" / "anticipation_commandes"
+    assert rt.etat_demande("cron-1") == 404
+    rt.deposer_tache(nom, rt.inputs_tache(nom, {}), "cron-1")
+    assert rt.etat_demande("cron-1") == 202
+    # Échec, et GitHub injoignable : toujours pas finie.
+    monkeypatch.setenv("ECHECS", "anticipation_commandes.py")
+    reprise = rt.workflow_sur_github
+    monkeypatch.setattr(rt, "workflow_sur_github", lambda *a: False)
+    rt.executer_tache(nom, str(next(dossier.glob("*.json"))))
+    assert rt.etat_demande("cron-1") == 202
+    monkeypatch.setattr(rt, "workflow_sur_github", reprise)
+    rt.repasser_taches(nom)
+    assert rt.etat_demande("cron-1") == 200
+    monkeypatch.setenv("ECHECS", "")
+    rt.deposer_tache(nom, rt.inputs_tache(nom, {}), "cron-2")
+    rt.executer_tache(nom, str(next(dossier.glob("*.json"))))
+    assert rt.etat_demande("cron-2") == 200
 
 
 def test_interrompue_puis_reprise_sur_github(env):
@@ -287,6 +324,15 @@ def test_http(env, monkeypatch):
         assert envoyer("manquants", {}, numero="9-1", expire=time.time() - 30) == 409
         assert envoyer("manquants", {}, numero="8-1") == 202
         assert len(list((tmp_path / "taches" / "manquants").iterdir())) == 2
+
+        def etat(numero, jeton="secret"):
+            req = urllib.request.Request(f"http://127.0.0.1:{serveur.server_port}/etat/{numero}",
+                                         headers={"Authorization": f"Bearer {jeton}"})
+            try:
+                return urllib.request.urlopen(req, timeout=5).status
+            except urllib.error.HTTPError as e:
+                return e.code
+        assert [etat("8-1"), etat("absente"), etat("8-1", "mauvais"), etat("../x")] == [202, 404, 403, 404]
     finally:
         serveur.shutdown()
 

@@ -32,6 +32,7 @@ from googleapiclient.http import MediaIoBaseDownload, MediaFileUpload
 import adresses_inconnues
 import arbitrage_fruits_legumes
 import confidentiel
+import envoi_morceaux
 import journal_runs
 import livraison_drive
 import moteur_ombre
@@ -1015,19 +1016,24 @@ def archiver_resultat_anticipation_drive(drive_svc, local_path, dossier_mm_aaaa,
         existing = res.get("files", [])
 
         mimetype = "application/pdf" if filename.lower().endswith(".pdf") else "text/plain"
-        media = MediaFileUpload(local_path, mimetype=mimetype, resumable=False)
+        # PDF (jusqu'a 6 Mo) par morceaux : trop long d'un bloc sur une connexion lente.
+        media = MediaFileUpload(local_path, mimetype=mimetype, chunksize=envoi_morceaux.TAILLE_MORCEAU,
+                                resumable=mimetype == "application/pdf")
         if existing:
-            drive_svc.files().update(fileId=existing[0]["id"], media_body=media).execute()
+            requete = drive_svc.files().update(fileId=existing[0]["id"], media_body=media)
         else:
-            drive_svc.files().create(
+            requete = drive_svc.files().create(
                 body={"name": filename, "parents": [subfolder_id]},
                 media_body=media,
                 fields="id",
-            ).execute()
+            )
+        envoi_morceaux.envoyer(requete) if media.resumable() else requete.execute()
         print(f"    {filename} => Drive {path}/ OK")
         return True
     except Exception as e:
-        print(f"    Archivage Drive {path}/ echoue : {e}")
+        # Erreur HTTP : le code seul, le message contient l'URL Drive du fichier.
+        resp = getattr(e, "resp", None)
+        print(f"    Archivage Drive {path}/ echoue : {f'HTTP {resp.status}' if resp else e}")
         return False
 
 def deposer_fichier_jour_anticipation(drive_svc, local_path, dossier_mm_aaaa, dossier_jj_mm):
@@ -1049,19 +1055,24 @@ def deposer_fichier_jour_anticipation(drive_svc, local_path, dossier_mm_aaaa, do
         existing = res.get("files", [])
 
         mimetype = "application/pdf" if filename.lower().endswith(".pdf") else "text/plain"
-        media = MediaFileUpload(local_path, mimetype=mimetype, resumable=False)
+        # PDF (jusqu'a 6 Mo) par morceaux : trop long d'un bloc sur une connexion lente.
+        media = MediaFileUpload(local_path, mimetype=mimetype, chunksize=envoi_morceaux.TAILLE_MORCEAU,
+                                resumable=mimetype == "application/pdf")
         if existing:
-            drive_svc.files().update(fileId=existing[0]["id"], media_body=media).execute()
+            requete = drive_svc.files().update(fileId=existing[0]["id"], media_body=media)
         else:
-            drive_svc.files().create(
+            requete = drive_svc.files().create(
                 body={"name": filename, "parents": [subfolder_id]},
                 media_body=media,
                 fields="id",
-            ).execute()
+            )
+        envoi_morceaux.envoyer(requete) if media.resumable() else requete.execute()
         print(f"    {filename} => Drive {path}/ OK")
         return True
     except Exception as e:
-        print(f"    Depot Drive {path}/ echoue : {e}")
+        # Erreur HTTP : le code seul, le message contient l'URL Drive du fichier.
+        resp = getattr(e, "resp", None)
+        print(f"    Depot Drive {path}/ echoue : {f'HTTP {resp.status}' if resp else e}")
         return False
 
 def _declencher_anticipation(event_type, libelle, payload):
