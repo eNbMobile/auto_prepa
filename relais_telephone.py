@@ -131,7 +131,7 @@ class LogTache:
         _JOURNAL_PRET.set()
 
 
-def deposer_journaux():
+def deposer_journaux(delai_s=300):
     global _TAMPON_RELAIS
     ancien, _TAMPON_RELAIS = _TAMPON_RELAIS, journal_runs.Tampon("relais_telephone")
     if ancien:
@@ -141,7 +141,7 @@ def deposer_journaux():
         return
     try:
         code = subprocess.run([sys.executable, os.path.join(ICI, "journal_runs.py"), "--deposer"],
-                              cwd=ICI, timeout=300, stdout=subprocess.DEVNULL,
+                              cwd=ICI, timeout=delai_s, stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL).returncode
     except Exception as e:
         code = type(e).__name__
@@ -937,8 +937,7 @@ DOSSIER_TACHES = os.path.join(DOSSIER_ETAT, "taches")
 # premières ; les autres restent utiles plusieurs jours.
 AGE_MAX_TACHE_S = {"routine_soir": 12 * 3600, "calculer_stocks_insuffisants": 6 * 3600}
 AGE_MAX_AUTRE_TACHE_S = 3 * 86400
-# Écart entre deux reprises : le groupe de concurrence GitHub ne garde qu'un
-# seul run en attente et annulerait les autres.
+# Écart entre deux reprises, pour ne pas en envoyer une rafale à GitHub.
 ECART_REPRISES_S = 3 * 60
 _DERNIERE_REPRISE = {}
 VERIF_LAD = "3"                  # étape sans date : toujours les livraisons du jour
@@ -1380,5 +1379,5 @@ if __name__ == "__main__":
         main()
     except Exception as e:
         journal(f"arrêt du relais sur erreur ({type(e).__name__} : {e})")
-        deposer_journaux()
+        deposer_journaux(15)   # relance du relais juste après
         raise

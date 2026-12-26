@@ -164,7 +164,7 @@ def _lire(svc, file_id):
     return buf.getvalue().decode("utf-8", errors="replace")
 
 
-def _ajouter_blocs(svc, dossier, fichier, blocs):
+def _ajouter_blocs(svc, dossier, fichier, blocs, pause_s):
     """Ajoute blocs à la fin de fichier (créé au besoin). Des dépôts peuvent se
     chevaucher : le fichier est relu un peu après, et les blocs écrasés sont
     redéposés. Un bloc déjà présent n'est pas ajouté deux fois. Vrai si le
@@ -191,7 +191,7 @@ def _ajouter_blocs(svc, dossier, fichier, blocs):
                 body={"name": fichier, "parents": [dossier]},
                 media_body=media, fields="id",
             ).execute()
-        time.sleep(PAUSE_CONFIRMATION_S)
+        time.sleep(pause_s)
 
 
 def deposer(svc, config_folder_id):
@@ -207,7 +207,8 @@ def deposer(svc, config_folder_id):
     fichier = f"logs_BDC_{datetime.now(_TZ).strftime('%Y-%m-%d')}.txt"
     try:
         dossier = _dossier(svc, _dossier(svc, config_folder_id, DOSSIER_ARCHIVES), DOSSIER_LOGS)
-        if _ajouter_blocs(svc, dossier, fichier, [bloc]):
+        # Sans pause : la commande suivante attend la fin de ce run.
+        if _ajouter_blocs(svc, dossier, fichier, [bloc], 0):
             print(f"Journal du run => Drive Archives/{DOSSIER_LOGS}/{fichier}")
         else:
             print(f"Journal du run : depot Drive non confirme ({fichier})")
@@ -226,7 +227,8 @@ def deposer_wf(svc, config_folder_id, nom, blocs):
         dossier, fichier = _dossier(svc, dossier, DOSSIER_LOGS), "logs_BDC"
     else:
         dossier, fichier = _dossier(svc, _dossier(svc, dossier, DOSSIER_LOGS_WF), nom), f"logs_{nom}"
-    return _ajouter_blocs(svc, dossier, f"{fichier}_{blocs[0][:10]}.txt", blocs)
+    return _ajouter_blocs(svc, dossier, f"{fichier}_{blocs[0][:10]}.txt", blocs,
+                          PAUSE_CONFIRMATION_S)
 
 
 class Tampon:
@@ -274,8 +276,9 @@ def reprendre_tampons(inactif_s=0):
             if nom.endswith(EN_COURS) and time.time() - os.path.getmtime(chemin) >= inactif_s:
                 # Nom neuf : ne pas écraser la première moitié d'un journal
                 # dont la tâche écrit encore (visuels).
-                tache = nom.removesuffix(EN_COURS).split("~", 1)[-1]
-                os.replace(chemin, os.path.join(DOSSIER_TAMPONS, f"{time.time_ns()}~{tache}.txt"))
+                debut, tache = nom.removesuffix(EN_COURS).split("~", 1)
+                os.replace(chemin, os.path.join(DOSSIER_TAMPONS,
+                                                f"{debut}-{time.time_ns()}~{tache}.txt"))
     except OSError:
         pass
 
