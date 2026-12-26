@@ -49,7 +49,12 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import redemarrage_relais
+
 ICI = os.path.dirname(os.path.abspath(__file__))
+# Version en service, comparée à celle du dépôt par l'aut_prep préchauffé, qui
+# redémarre le relais quand elle a changé (redemarrage_relais.py).
+EMPREINTE = redemarrage_relais.empreinte()
 DEPOT = "eNbMobile/auto_prepa"
 URL_WORKER = os.environ.get("GMAILPUSH_URL", "https://gmailpush.coopu.workers.dev").rstrip("/")
 PORT = int(os.environ.get("RELAIS_PORT", "8787"))
@@ -230,6 +235,7 @@ def env_run(work_dir):
         "GITHUB_REPOSITORY": DEPOT,
         "ANTICIPATION_LOCALE": DOSSIER_ANTICIPATION,
         "PREPA_CHRONO": "1",
+        "RELAIS_EMPREINTE": EMPREINTE,
         "PREPA_VERROU_SUIVI": os.path.join(DOSSIER_ETAT, "suivi.lock"),
     }
     env.pop("GITHUB_OUTPUT", None)

@@ -67,7 +67,9 @@ ventes et config sont repris de Drive à chaque fois. Si le téléphone ne répo
 pas, si le contrôle échoue, si le mail ne part pas ou si le relais est coupé
 avant son envoi, `controle_stocks.yml` prend le relais sur GitHub.
 
-Après une modification de `relais_telephone.py`, relancer le relais :
+Après une modification de `relais_telephone.py`, le relais se redémarre tout
+seul (`redemarrage_relais.py`) : dès que le nouveau code est récupéré (après une
+commande, ou toutes les 20 min environ) et après 45 s sans activité. À la main :
 `git -C ~/auto_prepa pull --ff-only && ~/.termux/boot/auto_prepa.sh`.
 
 À la fin de chaque commande, les visuels absents du bucket R2 « visuels » sont
