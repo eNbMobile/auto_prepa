@@ -93,7 +93,8 @@ def main():
 
     gencods_r1 = cs.charger_gencods_r1()
     if gencods_r1 is None:
-        gencods_r1 = set(stock_matin) | set(stock_j1)
+        print("ERREUR : gencod_adresses.csv illisible — différence impossible.")
+        sys.exit(1)
     libelles = {**lib_matin, **lib_j1, **cs.charger_libelles_dict()}
 
     rows = calculer_differences(stock_matin, stock_j1, gencods_r1, libelles)

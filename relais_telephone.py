@@ -22,15 +22,20 @@ workflow_dispatch) avant de passer par GitHub. Ce service :
     à ce workflow les seules commandes qui n'ont pas abouti ;
   - exécute les contrôles de stock lancés du tableau de bord (POST /controle,
     mêmes paramètres que controle_stocks.yml), repassés à ce workflow en cas
-    d'échec.
+    d'échec ;
+  - exécute les tâches de TACHES (POST /tache/<nom>, paramètres du workflow du
+    même nom) : routine du soir, nomenclature, stocks insuffisants, cumul de la
+    semaine, manquants, repassées au workflow en cas d'échec ;
+  - dépose sur Drive (Archives/logs_WF) le journal de tout ce qu'il fait.
 
 Configuration (variables d'environnement, chargées depuis ~/.auto_prepa.env
 par telephone/lancer.sh) : GOOGLE_TOKEN_JSON, DRIVE_CONFIG_FOLDER_ID, GH_PAT,
 GMAIL_PUSH_TOKEN, TELEPHONE_TOKEN ; facultatives : GMAILPUSH_URL, RELAIS_PORT.
 
-Dépôt public : les logs de ce service restent sur le téléphone, et lui-même
-n'affiche jamais le contenu d'un run (seulement code de sortie et durée).
+Dépôt public : les logs de ce service restent sur le téléphone et sur Drive,
+et lui-même n'affiche jamais le contenu d'un run (seulement code de sortie et durée).
 """
+import datetime
 import hmac
 import json
 import os
@@ -49,6 +54,8 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import jours_fermes
+import journal_runs
 import redemarrage_relais
 
 ICI = os.path.dirname(os.path.abspath(__file__))
@@ -79,8 +86,82 @@ LOGS_GARDES = 200                  # derniers logs de run conservés
 USER_AGENT = "enbmobile-auto-prepa-telephone"  # le défaut Python est bloqué par Cloudflare
 
 
+# ── Journaux (Archives/logs_WF sur Drive) ────────────────────────────────────
+
+INTERVALLE_JOURNAUX_S = 5 * 60
+DELAI_JOURNAUX_S = 20            # laisse passer la commande suivante
+_TAMPON_RELAIS = None            # événements du relais, depuis main() seulement
+# Pendant l'envoi d'un bon : aucun dépôt de journal ne doit le ralentir.
+_BON_EN_COURS = threading.Event()
+# Activé en fin de run ou de tâche : dépôt sans attendre les 5 min.
+_JOURNAL_PRET = threading.Event()
+
+
 def journal(msg):
     print(time.strftime("%d/%m %H:%M:%S"), msg, flush=True)
+    tampon = _TAMPON_RELAIS
+    if tampon:
+        tampon.ecrire(msg)
+
+
+class LogTache:
+    """Log d'une tâche : fichier local (~/.auto_prepa/logs) et journal Drive.
+    nom : workflow GitHub équivalent."""
+
+    def __init__(self, suffixe, nom):
+        self._fichier = open(fichier_log(suffixe), "w")
+        self._tampon = journal_runs.Tampon(nom)
+
+    def write(self, texte):
+        self._fichier.write(texte)
+        for ligne in texte.splitlines():
+            self._tampon.ecrire(ligne)
+
+    def flush(self):
+        self._fichier.flush()
+
+    def __enter__(self):
+        self.write("début sur le téléphone\n")
+        return self
+
+    def __exit__(self, type_erreur, *_):
+        self.write(f"fin en erreur ({type_erreur.__name__})\n" if type_erreur else "fin\n")
+        self._fichier.close()
+        self._tampon.fermer()
+        _JOURNAL_PRET.set()
+
+
+def deposer_journaux(delai_s=300):
+    global _TAMPON_RELAIS
+    ancien, _TAMPON_RELAIS = _TAMPON_RELAIS, journal_runs.Tampon("relais_telephone")
+    if ancien:
+        ancien.fermer()
+    journal_runs.reprendre_tampons(journal_runs.INACTIF_S)
+    if not journal_runs.tampons_prets():
+        return
+    try:
+        code = subprocess.run([sys.executable, os.path.join(ICI, "journal_runs.py"), "--deposer"],
+                              cwd=ICI, timeout=delai_s, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL).returncode
+    except Exception as e:
+        code = type(e).__name__
+    if code != 0:
+        journal(f"journaux non déposés sur Drive (code {code}) : nouvel essai plus tard")
+
+
+def boucle_journaux(arret):
+    """Dépose les journaux sur Drive après chaque run ou tâche, et toutes les
+    5 min. Sans réseau, ils restent sur le téléphone."""
+    while not arret.is_set():
+        if _JOURNAL_PRET.wait(INTERVALLE_JOURNAUX_S):
+            arret.wait(DELAI_JOURNAUX_S)
+            _JOURNAL_PRET.clear()
+        while _BON_EN_COURS.is_set() and not arret.is_set():
+            time.sleep(1)
+        try:
+            deposer_journaux()
+        except Exception as e:
+            journal(f"dépôt des journaux impossible ({type(e).__name__})")
 
 
 def _post(url, corps, entetes=None, timeout=15):
@@ -175,11 +256,17 @@ def relancer_sur_github(raison):
 
 def mettre_a_jour_code():
     """Récupère la dernière version du dépôt (comme le checkout du workflow)."""
+    # Sans réseau GitHub, on tourne avec la version locale.
     try:
-        subprocess.run(["git", "-C", ICI, "pull", "--ff-only", "-q"], timeout=30,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except Exception:
-        pass  # pas de réseau GitHub : on tourne avec la version locale
+        r = subprocess.run(["git", "-C", ICI, "pull", "--ff-only"], timeout=30,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                           errors="replace", env={**os.environ, "LC_ALL": "C"})
+    except Exception as e:
+        return journal(f"code non mis à jour ({type(e).__name__})")
+    if r.returncode != 0:
+        journal(f"code non mis à jour (git pull, code {r.returncode})")
+    elif "up to date" not in r.stdout:
+        journal("code mis à jour : " + next((l for l in r.stdout.splitlines() if ".." in l), "").strip())
 
 
 def fichier_log(suffixe=""):
@@ -193,14 +280,22 @@ def fichier_log(suffixe=""):
     return os.path.join(DOSSIER_LOGS, time.strftime("%Y%m%d-%H%M%S") + suffixe + ".log")
 
 
-def lancer_horodate(cmd, log, debut, timeout, sur_ligne=None, **kwargs):
+def lancer_horodate(cmd, log, debut, timeout, sur_ligne=None, doux=False,
+                    au_depart=None, **kwargs):
     """Lance cmd en préfixant chaque ligne de sa sortie par le temps écoulé
     depuis debut (secondes), pour voir quelle étape prend du temps.
     sur_ligne(ligne) est appelé pour chaque ligne. Avec start_new_session, le
     délai dépassé arrête aussi les processus lancés par cmd (bootstrap.py).
+    doux : priorité basse, pour ne pas ralentir un bon généré en même temps.
+    au_depart(pid) est appelé une fois cmd lancée.
     Renvoie le code de sortie, ou "timeout"."""
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, errors="replace", **kwargs)
+    if doux:
+        try:
+            os.setpriority(os.PRIO_PROCESS, proc.pid, 10)
+        except OSError:
+            pass
 
     def arreter():
         if not kwargs.get("start_new_session"):
@@ -213,6 +308,8 @@ def lancer_horodate(cmd, log, debut, timeout, sur_ligne=None, **kwargs):
     minuteur = threading.Timer(timeout, arreter)
     minuteur.start()
     try:
+        if au_depart:
+            au_depart(proc.pid)
         for ligne in proc.stdout:
             log.write(f"{time.time() - debut:6.1f}s {ligne}")
             log.flush()
@@ -221,6 +318,8 @@ def lancer_horodate(cmd, log, debut, timeout, sur_ligne=None, **kwargs):
         code = proc.wait()
     finally:
         minuteur.cancel()
+        if proc.poll() is None:   # erreur ici : ne pas laisser cmd continuer seule
+            arreter()
     return "timeout" if code < 0 and time.time() - debut >= timeout else code
 
 
@@ -363,6 +462,8 @@ def renouveler_prechauffe():
     _PROCHAIN_CONTROLE = time.time() + INTERVALLE_CONTROLE_PRECHAUFFE_S
     if PRECHAUFFE is not None and PRECHAUFFE.perime():
         ancien, PRECHAUFFE = PRECHAUFFE, None
+        if ancien.proc.poll() is not None:
+            journal(f"aut_prep préchauffé arrêté (code {ancien.proc.returncode}) : relancé")
         ancien.arreter()
         mettre_a_jour_code_seul()
     prechauffer()
@@ -384,6 +485,7 @@ def executer_run(demande):
     jalon (échec avant les bons), la main est rendue à la fin, comme avant."""
     global PRECHAUFFE
     debut = time.time()
+    _BON_EN_COURS.set()
     chemin_log = fichier_log()
     pre, PRECHAUFFE = PRECHAUFFE, None
     if pre is not None and not pre.attendre(ATTENTE_PRECHAUFFE_S):
@@ -410,7 +512,8 @@ def executer_run(demande):
                     os.makedirs(DOSSIER_CACHE, exist_ok=True)
                     code = lancer_horodate(
                         [sys.executable, os.path.join(ICI, "bootstrap.py"), "auto_prepa.py"],
-                        log, debut, DUREE_MAX_RUN_S, sur_ligne, cwd=ICI, env=env_run(work_dir))
+                        log, debut, DUREE_MAX_RUN_S, sur_ligne, cwd=ICI, env=env_run(work_dir),
+                        start_new_session=True)
                 log.write(f"{time.time() - debut:6.1f}s fin (code {code})\n")
         finally:
             shutil.rmtree(work_dir, ignore_errors=True)
@@ -418,11 +521,13 @@ def executer_run(demande):
             journal(f"run {demande.get('source', '?')} terminé : code {code} en {duree} s")
             if code != 0:
                 relancer_sur_github(f"échec sur le téléphone (code {code})")
+                journaliser_echec(chemin_log)
             elif not libere.is_set():
                 signaler_fin()
             # Après le run et non avant (≈ 0,6 s de gagnées sur chaque
             # commande) : le code récupéré sert au prochain préchauffage.
             mettre_a_jour_code_seul()
+            _JOURNAL_PRET.set()
 
     tache = threading.Thread(target=derouler, daemon=True)
     tache.start()
@@ -435,6 +540,19 @@ def executer_run(demande):
         signaler_fin()
     else:
         prechauffer()
+
+
+def journaliser_echec(chemin_log):
+    """aut_prep dépose lui-même son journal (Archives/logs_BDC), mais pas s'il
+    est tué ou s'arrête trop tôt : son log est alors repris ici."""
+    tampon = journal_runs.Tampon("auto_prepa")
+    try:
+        with open(chemin_log, errors="replace") as f:
+            for ligne in f:
+                tampon.ecrire(ligne)
+    except OSError:
+        pass
+    tampon.fermer()
 
 
 def boucle_runs(file_runs, arret):
@@ -451,6 +569,8 @@ def boucle_runs(file_runs, arret):
             journal(f"erreur inattendue ({type(e).__name__})")
             relancer_sur_github("erreur inattendue du relais")
             prechauffer()
+        finally:
+            _BON_EN_COURS.clear()
 
 
 # ── Anticipation (assemblage / retrait) ─────────────────────────────────────
@@ -491,14 +611,10 @@ def executer_anticipation(chemin):
     env = {**os.environ, "WORK_DIR": work_dir, "PYTHONUNBUFFERED": "1"}
     debut = time.time()
     try:
-        with open(fichier_log("-anticipation"), "w") as log:
-            code = subprocess.run(
-                [sys.executable, os.path.join(ICI, script), *args],
-                cwd=ICI, env=env, stdout=log, stderr=subprocess.STDOUT,
-                timeout=DUREE_MAX_ANTICIPATION_S,
-            ).returncode
-    except subprocess.TimeoutExpired:
-        code = "timeout"
+        with LogTache("-anticipation", demande["event_type"]) as log:
+            code = lancer_horodate([sys.executable, os.path.join(ICI, script), *args],
+                                   log, debut, DUREE_MAX_ANTICIPATION_S, cwd=ICI, env=env)
+            log.write(f"code {code}\n")
     except Exception as e:
         code = type(e).__name__
     finally:
@@ -595,10 +711,11 @@ def executer_deplacement(chemin):
     env = {**os.environ, "WORK_DIR": work_dir, "PYTHONUNBUFFERED": "1"}
     debut = time.time()
     try:
-        with open(fichier_log("-deplacement"), "w") as log:
+        with LogTache("-deplacement", "deplacer_commandes") as log:
             code = lancer_horodate(
                 [sys.executable, os.path.join(ICI, "deplacer_commande.py"), *args],
                 log, debut, DUREE_MAX_DEPLACEMENT_S, sur_ligne, cwd=ICI, env=env)
+            log.write(f"code {code}\n")
     except Exception as e:
         code = type(e).__name__
     finally:
@@ -658,15 +775,34 @@ def dependances_controle(log):
         log.write("pdftotext ne démarre pas\n")
         return False
 
+    def executer(cmd, delai):
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           text=True, errors="replace", timeout=delai)
+        log.write(r.stdout)
+        return r.returncode == 0
+
     def presents():
-        return subprocess.run([sys.executable, "-c", MODULES_CONTROLE], stdout=log,
-                              stderr=subprocess.STDOUT, timeout=120).returncode == 0
+        return executer([sys.executable, "-c", MODULES_CONTROLE], 120)
     if presents():
         return True
-    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-r",
-                    os.path.join(ICI, "requirements.txt")],
-                   stdout=log, stderr=subprocess.STDOUT, timeout=300)
+    executer([sys.executable, "-m", "pip", "install", "-q", "-r",
+              os.path.join(ICI, "requirements.txt")], 300)
     return presents()
+
+
+def env_isole(work_dir):
+    """Tout est lu et écrit dans work_dir, comme sur un runner GitHub neuf."""
+    env = {**os.environ,
+           # Jeton Google à part : aut_prep réécrit ~/.auto_prepa_token.json
+           # à chaque run, et la tâche pourrait le lire à moitié écrit.
+           "HOME": work_dir, "PYTHONUSERBASE": site.getuserbase(),
+           "WORK_DIR": os.path.join(work_dir, "config"),
+           "BDC_DIR": os.path.join(work_dir, "BDC"),
+           "CACHE_DIR": os.path.join(work_dir, "pdf_cache"),
+           "BOOTSTRAP_LOCAL": "1", "PYTHONUNBUFFERED": "1"}
+    for jeton in ("GH_PAT", "GMAIL_PUSH_TOKEN", "TELEPHONE_TOKEN", "TUNNEL_TOKEN"):
+        env.pop(jeton, None)   # inutiles aux scripts
+    return env
 
 
 def executer_controle(chemin):
@@ -709,14 +845,8 @@ def executer_controle(chemin):
     try:
         shutil.rmtree(work_dir, ignore_errors=True)
         os.makedirs(work_dir)
-        env = {**os.environ,
-               # Jeton Google à part : aut_prep réécrit ~/.auto_prepa_token.json
-               # à chaque run, et le contrôle pourrait le lire à moitié écrit.
-               "HOME": work_dir, "PYTHONUSERBASE": site.getuserbase(),
-               "WORK_DIR": os.path.join(work_dir, "config"),
-               "BDC_DIR": os.path.join(work_dir, "BDC"),
-               "BOOTSTRAP_LOCAL": "1", "PYTHONUNBUFFERED": "1"}
-        with open(fichier_log("-controle"), "w") as log:
+        env = env_isole(work_dir)
+        with LogTache("-controle", "controle_stocks") as log:
             if not dependances_controle(log):
                 code = "pdftotext ou modules Python manquants"
             else:
@@ -725,6 +855,7 @@ def executer_controle(chemin):
                         [sys.executable, *cmd], log, debut,
                         max(1, DUREE_MAX_CONTROLE_S - (time.time() - debut)),
                         sur_ligne, cwd=work_dir, env=env, start_new_session=True)
+                    log.write(f"{cmd[0].rsplit('/', 1)[-1]} : code {code}\n")
                     if code != 0:
                         break
     except Exception as e:
@@ -788,6 +919,354 @@ def boucle_controles(arret):
         arret.wait(1)
 
 
+# ── Tâches (routine du soir, nomenclature, stocks insuffisants…) ─────────────
+
+# Nom du workflow GitHub équivalent (sans .yml) → durée maximale (son
+# timeout-minutes). Chaque nom a sa file et son exécutant : une à la fois par
+# tâche, comme les groupes de concurrence. Files surveillées aussi par
+# redemarrage_relais.FILES.
+TACHES = {
+    "routine_soir": 40 * 60,
+    "ajouter_nomenclature": 10 * 60,
+    "calculer_stocks_insuffisants": 20 * 60,
+    "cumul_ventes_semaine": 20 * 60,
+    "manquants": 10 * 60,
+}
+DOSSIER_TACHES = os.path.join(DOSSIER_ETAT, "taches")
+# Au-delà, une demande est abandonnée : les stocks ont changé pour les deux
+# premières ; les autres restent utiles plusieurs jours.
+AGE_MAX_TACHE_S = {"routine_soir": 12 * 3600, "calculer_stocks_insuffisants": 6 * 3600}
+AGE_MAX_AUTRE_TACHE_S = 3 * 86400
+# Écart entre deux reprises, pour ne pas en envoyer une rafale à GitHub.
+ECART_REPRISES_S = 3 * 60
+_DERNIERE_REPRISE = {}
+VERIF_LAD = "3"                  # étape sans date : toujours les livraisons du jour
+_RE_MAIL_TACHE_ENVOYE = re.compile(r"\s*(Email|Mail) envoyé\.")
+# En plus des incidents du contrôle de stock.
+_RE_INCIDENT_TACHE = re.compile(
+    r"\s*(Upload Archives/.* échoué|Recherche du dossier Drive|telecharger_fichier_controle\(|Création dossier Drive"
+    r"|Email non envoyé|Gmail indisponible|VMS MobUDrive :|Sheets inaccessible"
+    r"|deplacer_\d+\.txt : lecture echouee"
+    r"|Rattrapage des BDC( depuis Gmail (impossible|echoue)| : dossier Drive)"
+    r"|Rattrapage \S+ (: verification Drive echouee|echoue \(essai 3/3\))"
+    r"|gencod_adresses\.csv introuvable — vms\.xlsx non mis à jour)")
+# Calculer Stocks Insuffisants recalcule lui-même un ventes_JJ_MM.csv illisible.
+_RE_SANS_EFFET = {"calculer_stocks_insuffisants":
+                  re.compile(r"\s*(telecharger_fichier_archive\(ventes/"
+                             r"|Recherche du dossier Drive (ventes|\d\d_))")}
+DOSSIER_VUES = os.path.join(DOSSIER_ETAT, "demandes_vues")
+_VERROU_DEPOT = threading.Lock()
+_RESTANTES = {}                  # demande à repasser → étapes, si le disque est plein
+
+
+def fixer_jour(nom, inputs, recue):
+    """Complète inputs pour que la tâche porte sur le jour de la demande, même
+    exécutée après minuit. Vrai si elle est exécutée un autre jour."""
+    jour = datetime.date.fromtimestamp(recue)
+    en_retard = jour != datetime.date.today()
+    if nom == "cumul_ventes_semaine":
+        # Cronjob du dimanche soir : à 22 h UTC, il est déjà lundi à Paris l'été.
+        inputs["date"] = inputs["date"] or datetime.date.fromtimestamp(recue - 6 * 3600).strftime("%d/%m/%Y")
+    elif en_retard and nom == "routine_soir":
+        inputs["date"] = inputs["date"] or jour.strftime("%d/%m/%Y")
+    elif en_retard and nom == "calculer_stocks_insuffisants" and not inputs["dates"]:
+        # Comme jours_par_defaut() de calculer_stocks_insuffisants.py.
+        inputs["dates"] = " ".join((jour + datetime.timedelta(days=i)).strftime("%d/%m/%Y")
+                                   for i in range(8))
+    return en_retard
+
+
+def _texte(valeur):
+    """Valeur d'un paramètre de workflow (toJSON(inputs) garde les booléens)."""
+    if isinstance(valeur, bool):
+        return "true" if valeur else "false"
+    return "" if valeur is None else str(valeur).strip()
+
+
+def inputs_tache(nom, demande):
+    """Paramètres du workflow nom vérifiés, ou None s'ils sont invalides."""
+    if nom not in TACHES or not isinstance(demande, dict):
+        return None
+    motifs = {
+        "routine_soir": {"date": r"(\d{2}/\d{2}/\d{4})?", "tester_alerte_r2": r"(true|false)?",
+                         "etapes": r"([1-6](,[1-6])*)?"},
+        "ajouter_nomenclature": {"gencod": r"\d+", "code": r"\d{18}"},
+        "calculer_stocks_insuffisants": {
+            "dates": r"(\d{2}/\d{2}/\d{4}[\s,;]*)*", "j1": r"[^'\\]{0,200}", "seuil": r"\d{0,3}"},
+        "cumul_ventes_semaine": {"date": r"(\d{2}/\d{2}/\d{4})?"},
+        "manquants": {},
+    }[nom]
+    inputs = {cle: _texte(demande.get(cle)) for cle in motifs}
+    if not all(re.fullmatch(motif, inputs[cle], re.ASCII) for cle, motif in motifs.items()):
+        return None
+    return inputs
+
+
+def etapes_tache(nom, inputs):
+    """[(n° d'étape, script et arguments)], comme dans le workflow nom."""
+    date = ["--date", inputs["date"]] if inputs.get("date") else []
+    if nom == "routine_soir":
+        tester = ["--tester"] if inputs["tester_alerte_r2"] == "true" else []
+        return [
+            ("1", ["deplacer_commandes_attente.py"]),
+            ("2", ["bootstrap.py", "adresses_inconnues.py", *date]),
+            (VERIF_LAD, ["bootstrap.py", "verif_lad.py"]),
+            ("4", ["bootstrap.py", "generer_ventes.py", *date]),
+            ("5", ["bootstrap.py", "difference_stocks.py", *date]),
+            ("6", ["bootstrap.py", "alerte_r2.py", *tester]),
+        ]
+    return [("1", ["bootstrap.py", *{
+        "ajouter_nomenclature": lambda: ["ajouter_nomenclature.py", inputs["gencod"], inputs["code"]],
+        "calculer_stocks_insuffisants": lambda: [
+            "calculer_stocks_insuffisants.py", "--dates", inputs["dates"],
+            "--j1", inputs["j1"] or "j1.xlsx", "--seuil", inputs["seuil"] or "2"],
+        "cumul_ventes_semaine": lambda: ["cumul_ventes_semaine.py", *date],
+        "manquants": lambda: ["manquants.py"],
+    }[nom]()])]
+
+
+def deposer_tache(nom, inputs, numero):
+    """Met la demande en file, une seule fois par numéro (la même demande est
+    renvoyée quand la réponse s'est perdue), même si le relais a redémarré."""
+    marque = os.path.join(DOSSIER_VUES, numero) if re.fullmatch(r"[\w-]{1,64}", numero, re.ASCII) else None
+    with _VERROU_DEPOT:
+        if marque:
+            os.makedirs(DOSSIER_VUES, exist_ok=True)
+            for vue in os.scandir(DOSSIER_VUES):
+                if time.time() - vue.stat().st_mtime > 7 * 86400:
+                    os.remove(vue.path)
+            if os.path.exists(marque):
+                return journal(f"{nom} : demande {numero} déjà prise, ignorée")
+        deposer_demande(os.path.join(DOSSIER_TACHES, nom), {"inputs": inputs, "recue": time.time()})
+        if marque:
+            open(marque, "w").close()
+
+
+def expiree(limite):
+    """Vrai si l'expéditeur n'attend plus de réponse (X-Expire, en secondes) :
+    il a déjà passé la main à GitHub. 2 s de tolérance entre les horloges."""
+    try:
+        return time.time() > float(limite) + 2
+    except (TypeError, ValueError):
+        return False
+
+
+def etapes_demandees(nom, inputs):
+    """etapes_tache limitées à l'entrée « etapes » du workflow."""
+    etapes = etapes_tache(nom, inputs)
+    if inputs.get("etapes"):
+        etapes = [e for e in etapes if e[0] in inputs["etapes"].split(",")]
+    return etapes
+
+
+def _ecrire_demande(chemin, demande):
+    with open(chemin + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(demande, f)
+    os.replace(chemin + ".tmp", chemin)
+
+
+def _lire_tache(nom, chemin):
+    """(inputs, heure de réception, étapes restantes ou None), ou None si la
+    demande est illisible ou trop ancienne."""
+    try:
+        with open(chemin, encoding="utf-8") as f:
+            demande = json.load(f)
+        inputs = inputs_tache(nom, demande["inputs"])
+        if inputs is None or (
+                time.time() - demande["recue"] > AGE_MAX_TACHE_S.get(nom, AGE_MAX_AUTRE_TACHE_S)):
+            return None
+        return inputs, demande["recue"], demande.get("restantes")
+    except Exception:
+        return None
+
+
+def executer_tache(nom, chemin):
+    """Exécute une demande comme le workflow nom, dans un dossier neuf. Chaque
+    étape est indépendante ; celles qui échouent (et elles seules) sont
+    repassées à GitHub. La demande reste sur disque, avec les étapes restantes,
+    jusqu'à la fin : rien n'est perdu si le relais est coupé."""
+    lue = _lire_tache(nom, chemin)
+    if lue is None:
+        journal(f"{nom} : demande illisible ou trop ancienne, abandonnée")
+        os.remove(chemin)
+        return
+    inputs, recue, _ = lue
+    with open(chemin, encoding="utf-8") as f:
+        demande = json.load(f)
+    en_cours = chemin + ".en_cours"
+    os.replace(chemin, en_cours)
+    date_saisie = bool(inputs.get("date"))
+    en_retard = fixer_jour(nom, inputs, recue)
+    etapes = etapes_demandees(nom, inputs)
+    ventes = any(n == "4" for n, _ in etapes)
+    if en_retard:
+        etapes = [e for e in etapes if (nom, e[0]) != ("routine_soir", VERIF_LAD)]
+    a_refaire = []
+
+    def noter(restantes):
+        # Les ventes se calculent sur les commandes déjà déplacées.
+        if nom == "routine_soir" and "1" in a_refaire and ventes and "4" not in a_refaire + restantes:
+            a_refaire.append("4")
+        demande["restantes"] = a_refaire + restantes
+        try:
+            _ecrire_demande(en_cours, demande)
+        except OSError:
+            pass   # sert seulement à la reprise après une coupure
+
+    def noter_processus(pid):
+        demande["pid"] = pid
+        noter(demande["restantes"][len(a_refaire):])
+
+    work_dir = os.path.join(DOSSIER_TACHES, f"{nom}.travail")
+    debut = time.time()
+    fin = debut + TACHES[nom]
+    noter([n for n, _ in etapes])
+    try:
+        shutil.rmtree(work_dir, ignore_errors=True)
+        os.makedirs(work_dir)
+        env = env_isole(work_dir)
+        with LogTache(f"-{nom}", nom) as log:
+            if not dependances_controle(log):
+                raise RuntimeError("dépendances")
+            if nom == "routine_soir" and not date_saisie:
+                code = lancer_horodate([sys.executable, os.path.join(ICI, "jours_fermes.py"),
+                                        "--est-ferme", time.strftime("%d/%m/%Y", time.localtime(recue))],
+                                       log, debut, 60, cwd=work_dir, env=env)
+                if code == 0:
+                    log.write("Magasin fermé : seule l'alerte R2 est lancée.\n")
+                    etapes = [e for e in etapes if e[0] == "6"]
+            for i, (numero, (script, *args)) in enumerate(etapes):
+                if fixer_jour(nom, inputs, recue):   # minuit passé entre-temps
+                    if (nom, numero) == ("routine_soir", VERIF_LAD):
+                        log.write("étape 3 sautée : les livraisons du jour demandé sont passées\n")
+                        continue
+                    script, *args = dict(etapes_tache(nom, inputs))[numero]
+                suivantes = [n for n, _ in etapes[i + 1:]]
+                noter([numero, *suivantes])
+                if script == "bootstrap.py" and args[0] == "alerte_r2.py" and not (
+                        env.get("CLOUDFLARE_API_TOKEN") and env.get("CLOUDFLARE_ACCOUNT_ID")):
+                    log.write("Alerte R2 : identifiants Cloudflare absents du téléphone → GitHub\n")
+                    a_refaire.append(numero)
+                    continue
+                mail, incidents = threading.Event(), []
+
+                def sur_ligne(ligne):
+                    if _RE_MAIL_TACHE_ENVOYE.match(ligne):
+                        mail.set()
+                        if not incidents:
+                            noter(suivantes)   # coupure après le mail : pas de second mail
+                    elif nom in _RE_SANS_EFFET and _RE_SANS_EFFET[nom].match(ligne):
+                        pass
+                    elif _RE_INCIDENT_CONTROLE.match(ligne) or _RE_INCIDENT_TACHE.match(ligne):
+                        incidents.append(ligne)
+
+                log.write(f"étape {numero} : {args[0] if script == 'bootstrap.py' else script}\n")
+                code = lancer_horodate([sys.executable, os.path.join(ICI, script), *args], log, debut,
+                                       max(1, fin - debut), sur_ligne, cwd=work_dir, env=env,
+                                       start_new_session=True, doux=True, au_depart=noter_processus)
+                a_repasser = bool(incidents) or (code != 0 and not mail.is_set())
+                log.write(f"étape {numero} : code {code}, {len(incidents)} incident(s)"
+                          f"{' → GitHub' if a_repasser else ''}\n")
+                if a_repasser:
+                    a_refaire.append(numero)
+                noter(suivantes)
+    except Exception as e:
+        journal(f"{nom} : erreur inattendue ({type(e).__name__})")
+        a_refaire = list(demande["restantes"])
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+    noter([])
+    journal(f"{nom} terminé en {round(time.time() - debut)} s"
+            + (f", étape(s) {','.join(a_refaire)} à repasser à GitHub" if a_refaire else ""))
+    if a_refaire:
+        _RESTANTES[chemin + ".a_repasser"] = a_refaire
+        os.replace(en_cours, chemin + ".a_repasser")
+        repasser_taches(nom)
+    else:
+        os.remove(en_cours)
+    mettre_a_jour_code_seul()
+
+
+def repasser_taches(nom):
+    """Repasse à GitHub les demandes échouées. Sans réseau, elles sont gardées
+    pour l'essai suivant (boucle_taches)."""
+    dossier = os.path.join(DOSSIER_TACHES, nom)
+    if time.time() - _DERNIERE_REPRISE.get(nom, 0) < ECART_REPRISES_S:
+        return
+    for fichier in sorted(os.listdir(dossier)):
+        if not fichier.endswith(".a_repasser"):
+            continue
+        chemin = os.path.join(dossier, fichier)
+        lue = _lire_tache(nom, chemin)
+        if lue is None:
+            journal(f"{nom} à repasser illisible ou trop ancien : abandonné")
+            os.remove(chemin)
+            continue
+        inputs, recue, restantes = lue
+        restantes = _RESTANTES.get(chemin, restantes)
+        if restantes is None:
+            restantes = [n for n, _ in etapes_demandees(nom, inputs)]
+        date_saisie = bool(inputs.get("date"))
+        if fixer_jour(nom, inputs, recue) and nom == "routine_soir":
+            ferme = not date_saisie and jours_fermes.est_ferme(datetime.date.fromtimestamp(recue))
+            restantes = [n for n in restantes if n != VERIF_LAD and (n == "6" or not ferme)]
+        if restantes == []:   # coupure après la dernière étape utile
+            os.remove(chemin)
+            continue
+        if nom == "routine_soir":
+            inputs["etapes"] = ",".join(sorted(restantes))
+            inputs["tester_alerte_r2"] = inputs["tester_alerte_r2"] or "false"
+        if workflow_sur_github(nom, f"/secours-tache/{nom}", f"{nom}.yml", {**inputs, "secours": "true"}):
+            os.remove(chemin)
+            _RESTANTES.pop(chemin, None)
+            _DERNIERE_REPRISE[nom] = time.time()
+            return
+
+
+def arreter_orpheline(chemin):
+    """Une étape survit à l'arrêt du relais : l'arrêter avant de repasser la
+    demande à GitHub, sinon elle enverrait le mail en double."""
+    try:
+        with open(chemin, encoding="utf-8") as f:
+            pid = json.load(f)["pid"]
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            commande = f.read().decode(errors="replace")
+        if os.path.join(ICI, "") in commande and os.getpgid(pid) == pid:
+            os.killpg(pid, signal.SIGKILL)
+            journal("étape restée active après l'arrêt du relais : arrêtée")
+    except (OSError, ValueError, KeyError, TypeError):
+        pass   # déjà terminée
+
+
+def boucle_taches(nom, arret):
+    dossier = os.path.join(DOSSIER_TACHES, nom)
+    os.makedirs(dossier, exist_ok=True)
+    for fichier in os.listdir(dossier):
+        if fichier.endswith(".en_cours"):
+            arreter_orpheline(os.path.join(dossier, fichier))
+    shutil.rmtree(os.path.join(DOSSIER_TACHES, f"{nom}.travail"), ignore_errors=True)
+    try:
+        for fichier in os.listdir(dossier):
+            if fichier.endswith(".en_cours"):
+                journal(f"{nom} interrompu")
+                chemin = os.path.join(dossier, fichier)
+                os.replace(chemin, chemin.removesuffix(".en_cours") + ".a_repasser")
+    except Exception as e:
+        journal(f"{nom} : reprise impossible ({type(e).__name__})")
+    prochain_essai = 0.0
+    while not arret.is_set():
+        try:
+            if time.time() >= prochain_essai:
+                prochain_essai = time.time() + INTERVALLE_REPASSER_S
+                repasser_taches(nom)
+            for fichier in sorted(os.listdir(dossier)):
+                if fichier.endswith(".json"):
+                    executer_tache(nom, os.path.join(dossier, fichier))
+        except Exception as e:
+            journal(f"erreur inattendue ({nom}, {type(e).__name__})")
+        arret.wait(1)
+
+
 # ── Serveur HTTP ─────────────────────────────────────────────────────────────
 
 def jeton_valide(entete, attendu):
@@ -805,12 +1284,16 @@ def creer_gestionnaire(file_runs):
             self.send_response(statut)
             self.send_header("Content-Length", "0")
             self.end_headers()
+            if self.command == "POST":
+                self.wfile.flush()
+                journal(f"demande {self.path[:80]} : HTTP {statut}")
 
         def do_GET(self):
             self._repondre(200 if self.path == "/sante" else 404)
 
         def do_POST(self):
-            if self.path not in ("/lancer", "/deplacer", "/controle"):
+            tache = self.path.removeprefix("/tache/") if self.path.startswith("/tache/") else None
+            if self.path not in ("/lancer", "/deplacer", "/controle") and tache not in TACHES:
                 return self._repondre(404)
             if not jeton_valide(self.headers.get("Authorization"), os.environ.get("TELEPHONE_TOKEN", "")):
                 return self._repondre(403)
@@ -830,6 +1313,14 @@ def creer_gestionnaire(file_runs):
                     return self._repondre(400)
                 deposer_demande(DOSSIER_CONTROLES, inputs)
                 return self._repondre(202)
+            if tache:
+                inputs = inputs_tache(tache, demande)
+                if inputs is None:
+                    return self._repondre(400)
+                if expiree(self.headers.get("X-Expire")):
+                    return self._repondre(409)
+                deposer_tache(tache, inputs, self.headers.get("X-Demande") or "")
+                return self._repondre(202)
             # Un run déjà en file couvrira aussi celui-ci (il relit toute la
             # boîte Gmail) : inutile d'en empiler plusieurs.
             if file_runs.empty():
@@ -847,6 +1338,7 @@ def verifier_config():
         sys.exit(1)
     if not shutil.which("pdftotext"):
         journal("pdftotext absent : pkg install poppler")
+        deposer_journaux()
         time.sleep(60)  # sans battement, le worker passe sur GitHub
         sys.exit(1)
     # Installé ne suffit pas : une bibliothèque obsolète l'empêche de démarrer.
@@ -854,11 +1346,15 @@ def verifier_config():
     if "pdftotext version" not in (essai.stdout + essai.stderr):
         journal("pdftotext ne démarre pas (" + (essai.stderr.strip()[:200] or f"code {essai.returncode}")
                 + ") : lancer « pkg upgrade -y »")
+        deposer_journaux()
         time.sleep(60)  # sans battement, le worker passe sur GitHub
         sys.exit(1)
 
 
 def main():
+    global _TAMPON_RELAIS
+    journal_runs.reprendre_tampons()
+    _TAMPON_RELAIS = journal_runs.Tampon("relais_telephone")
     verifier_config()
     arret = threading.Event()
     file_runs = queue.Queue()
@@ -867,6 +1363,9 @@ def main():
     threading.Thread(target=boucle_anticipation, args=(arret,), daemon=True).start()
     threading.Thread(target=boucle_deplacements, args=(arret,), daemon=True).start()
     threading.Thread(target=boucle_controles, args=(arret,), daemon=True).start()
+    for nom in TACHES:
+        threading.Thread(target=boucle_taches, args=(nom, arret), daemon=True).start()
+    threading.Thread(target=boucle_journaux, args=(arret,), daemon=True).start()
     serveur = ThreadingHTTPServer(("127.0.0.1", PORT), creer_gestionnaire(file_runs))
     journal(f"relais prêt sur le port {PORT}")
     try:
@@ -876,4 +1375,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as e:
+        journal(f"arrêt du relais sur erreur ({type(e).__name__} : {e})")
+        deposer_journaux(15)   # relance du relais juste après
+        raise

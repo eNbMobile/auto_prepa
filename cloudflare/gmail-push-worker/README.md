@@ -70,6 +70,11 @@ chaque run au téléphone avant GitHub :
   2xx sous 5 s, ou cycle resté bloqué 20 min (alarme) → `workflow_dispatch`
   comme avant.
 
+Les workflows que le téléphone sait exécuter (`routine_soir`,
+`ajouter_nomenclature`, `calculer_stocks_insuffisants`, `cumul_ventes_semaine`,
+`manquants`) lui proposent leur tâche par `POST /tache/<nom>?token=…`, et le
+téléphone leur repasse un échec par `POST /secours-tache/<nom>?token=…`.
+
 Sans ce secret, rien ne change : tout passe par GitHub Actions.
 
 ## Mise en place (une seule fois, environ 15 min)

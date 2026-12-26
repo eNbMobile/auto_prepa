@@ -40,6 +40,9 @@ name: Routine du soir
 # d'un échec sur GitHub Actions (sinon continue-on-error masquerait
 # l'échec au niveau du run).
 #
+# La routine tourne d'abord sur le téléphone (job « telephone »), qui repasse
+# ici, par l'entrée « etapes », les seules étapes en échec.
+#
 # Déclenché uniquement par workflow_dispatch : un cronjob externe (hors
 # GitHub Actions) appelle l'API dispatch chaque soir à l'heure voulue —
 # pas de déclenchement `schedule` ici, pour éviter un double run.
@@ -56,13 +59,45 @@ on:
         required: false
         default: false
         type: boolean
+      etapes:
+        description: "Étapes à exécuter (ex. 2,5) — vide : toutes"
+        required: false
+        type: string
+      secours:
+        description: "Exécuter sur GitHub sans passer par le téléphone"
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: routine_soir
   cancel-in-progress: false
+  queue: max
 
 jobs:
+  # Le téléphone (relais_telephone.py) exécute la tâche, quel que soit le
+  # déclencheur (cronjob, tableau de bord, GitHub) ; sinon le job suivant.
+  telephone:
+    if: ${{ !inputs.secours }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      pris: ${{ steps.confier.outputs.pris }}
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Confier la tâche au téléphone
+        id: confier
+        env:
+          JETON:  ${{ secrets.GMAIL_PUSH_TOKEN }}
+          INPUTS: ${{ toJSON(inputs) }}
+          DEMANDE: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: python3 confier_telephone.py routine_soir
+
   routine:
+    needs: telephone
+    if: ${{ !cancelled() && needs.telephone.outputs.pris != '1' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
 
@@ -99,7 +134,7 @@ jobs:
 
       - name: 1. Déplacer les commandes en attente
         id: deplacer
-        if: steps.ouvert.outputs.ouvert == '1'
+        if: steps.ouvert.outputs.ouvert == '1' && (inputs.etapes == '' || contains(inputs.etapes, '1'))
         continue-on-error: true
         env:
           GOOGLE_TOKEN_JSON:      ${{ secrets.GOOGLE_TOKEN_JSON }}
@@ -109,7 +144,7 @@ jobs:
 
       - name: 2. Générer et envoyer le PDF des produits non adressés
         id: adresses
-        if: steps.ouvert.outputs.ouvert == '1'
+        if: steps.ouvert.outputs.ouvert == '1' && (inputs.etapes == '' || contains(inputs.etapes, '2'))
         continue-on-error: true
         env:
           GOOGLE_TOKEN_JSON:      ${{ secrets.GOOGLE_TOKEN_JSON }}
@@ -124,7 +159,7 @@ jobs:
 
       - name: 3. Vérifier les livraisons du jour sur Shopopop
         id: verif_lad
-        if: steps.ouvert.outputs.ouvert == '1'
+        if: steps.ouvert.outputs.ouvert == '1' && (inputs.etapes == '' || contains(inputs.etapes, '3'))
         continue-on-error: true
         env:
           GOOGLE_TOKEN_JSON:      ${{ secrets.GOOGLE_TOKEN_JSON }}
@@ -133,7 +168,7 @@ jobs:
 
       - name: 4. Générer les ventes
         id: generer_ventes
-        if: steps.ouvert.outputs.ouvert == '1'
+        if: steps.ouvert.outputs.ouvert == '1' && (inputs.etapes == '' || contains(inputs.etapes, '4'))
         continue-on-error: true
         env:
           GOOGLE_TOKEN_JSON:      ${{ secrets.GOOGLE_TOKEN_JSON }}
@@ -148,7 +183,7 @@ jobs:
 
       - name: 5. Différence de stocks
         id: difference_stocks
-        if: steps.ouvert.outputs.ouvert == '1'
+        if: steps.ouvert.outputs.ouvert == '1' && (inputs.etapes == '' || contains(inputs.etapes, '5'))
         continue-on-error: true
         env:
           GOOGLE_TOKEN_JSON:      ${{ secrets.GOOGLE_TOKEN_JSON }}
@@ -164,6 +199,7 @@ jobs:
 
       - name: 6. Alerte consommation R2
         id: alerte_r2
+        if: inputs.etapes == '' || contains(inputs.etapes, '6')
         continue-on-error: true
         env:
           CLOUDFLARE_API_TOKEN:   ${{ secrets.CLOUDFLARE_API_TOKEN }}

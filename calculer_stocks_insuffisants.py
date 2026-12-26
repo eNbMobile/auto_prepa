@@ -124,11 +124,13 @@ def ventes_archivees(d):
             return None
         mois = cs._trouver_dossier_drive(svc, cs.DRIVE_BDC_FOLDER_ID, d.strftime("%m_%Y"))
         jour = mois and cs._trouver_dossier_drive(svc, mois, d.strftime("%d_%m"))
+        if not jour:
+            print(f"  Dossier des BDC du {d.strftime('%d/%m')} non trouvé — recalcul.")
+            return None
         heures_bdc = []
-        if jour:
-            for f in _ids(svc, f"'{jour}' in parents and name contains 'BonDeCommande' "
-                               f"and trashed=false", "createdTime,modifiedTime"):
-                heures_bdc += [f.get("createdTime", ""), f.get("modifiedTime", "")]
+        for f in _ids(svc, f"'{jour}' in parents and name contains 'BonDeCommande' "
+                           f"and trashed=false", "createdTime,modifiedTime"):
+            heures_bdc += [f.get("createdTime", ""), f.get("modifiedTime", "")]
         import auto_prepa as ap
         heure_registre = None
         dossier_annul = ap._dossier_annulations(svc, creer=False)

@@ -17,7 +17,7 @@ Si coursesu.com refuse l'accès (403, 429, captcha), le script s'arrête et ne
 réessaie pas avant 6 h : il ne cherche pas à contourner le refus. La file est
 gardée pour le passage suivant.
 
-Journal : ~/.auto_prepa/visuels/visuels.log. Le bilan du dernier passage est
+Journal : ~/.auto_prepa/visuels/visuels.log, et Drive (Archives/logs_WF). Le bilan du dernier passage est
 aussi repris dans le journal du run suivant (Drive, logs_BDC).
 """
 import html
@@ -31,6 +31,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+import journal_runs
 
 ICI = os.path.dirname(os.path.abspath(__file__))
 DOSSIER = os.path.expanduser("~/.auto_prepa/visuels")
@@ -110,8 +112,13 @@ def _ecrire_etat(etat):
     os.replace(chemin + ".tmp", chemin)
 
 
+_TAMPON = None
+
+
 def journal(msg):
     print(time.strftime("%d/%m %H:%M:%S"), msg, flush=True)
+    if _TAMPON:
+        _TAMPON.ecrire(msg)
 
 
 # ── Bucket R2 (par le worker) ────────────────────────────────────────────────
@@ -273,7 +280,15 @@ def main():
     # Un passage à la fois : le suivant attend puis traite ce qui reste.
     with open(os.path.join(DOSSIER, "verrou"), "a") as verrou:
         fcntl.flock(verrou, fcntl.LOCK_EX)
-        traiter_file()
+        global _TAMPON
+        _TAMPON = journal_runs.Tampon("visuels_coursesu")
+        try:
+            traiter_file()
+        except Exception as e:
+            journal(f"passage interrompu ({type(e).__name__})")
+            raise
+        finally:
+            _TAMPON.fermer()
 
 
 if __name__ == "__main__":

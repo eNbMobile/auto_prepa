@@ -20,6 +20,13 @@
 - **Réponses concises** : quand un workflow envoie déjà son résultat (mail, PDF, Drive), ne pas le récupérer ni le recopier dans la conversation ; dire seulement que c'est fait et où le trouver, en quelques lignes. Pas de résultat détaillé (tableau, liste brute) sauf demande explicite.
 - **Les envois passent en premier** : les mails (anticipation, alertes) passent avant les tâches secondaires (archivage…), qui ne doivent jamais les retarder ni les bloquer.
 
+## Journaux (logs)
+
+- **Tout ce qui se passe sur le téléphone ou sur GitHub doit être enregistré dans les logs**, quelle que soit l'information et quel que soit le workflow : début, fin, étapes, résultats, erreurs, incidents, reprises par GitHub.
+- Journaux sur Drive, dans `MobUDrive_Config/Archives/` : `logs_BDC/` pour aut_prep, `logs_WF/<workflow>/` pour tout le reste (un fichier par jour, chaque ligne avec l'heure de Paris et l'exécutant, `Téléphone` ou `GH`).
+- Tout nouveau workflow GitHub s'ajoute à la liste de `journal_workflows.yml` ; toute nouvelle tâche du téléphone écrit par `LogTache` (`relais_telephone.py`) ou `journal_runs.Tampon`.
+- Les logs publics de GitHub Actions restent sans aucune donnée client (dépôt public).
+
 ## Infrastructure
 
 - Le sous-domaine du compte Cloudflare Workers est **`coopu.workers.dev`** (ex. `wf.coopu.workers.dev`, `skyjoenligne.coopu.workers.dev`). L'ancien `controle-stocks.workers.dev` n'est plus utilisé.

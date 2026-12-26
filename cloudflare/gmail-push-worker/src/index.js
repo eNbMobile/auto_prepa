@@ -81,6 +81,50 @@ const DELAI_REPONSE_RELAIS_MS = 5000;
 // téléphone, sans aucun secours (tests).
 const SECOURS_GITHUB = true;
 
+// Tâches que le téléphone sait exécuter (relais_telephone.py, TACHES) : même
+// nom que leur workflow GitHub.
+const TACHES = new Set([
+  'routine_soir', 'ajouter_nomenclature', 'calculer_stocks_insuffisants',
+  'cumul_ventes_semaine', 'manquants',
+]);
+
+/**
+ * Propose une tâche au téléphone, pour le workflow GitHub du même nom
+ * (confier_telephone.py), qui l'exécute lui-même si la réponse n'est pas
+ * « accepte ». Le même identifiant peut être renvoyé sans risque de doublon :
+ * le téléphone ignore une demande déjà prise.
+ */
+async function confierTache(env, nom, inputs, identifiant) {
+  if (!env.TELEPHONE) return 'refuse';
+  const base = URL_TELEPHONE.replace('/lancer', '');
+  const appel = (chemin, options) => Promise.race([
+    new Promise((_, refus) => setTimeout(() => refus(new Error('délai')), DELAI_REPONSE_RELAIS_MS)),
+    env.TELEPHONE.fetch(base + chemin, options),
+  ]);
+  try {
+    if (!(await appel('/sante')).ok) return 'absent';
+  } catch {
+    return 'absent';
+  }
+  try {
+    const reponse = await appel(`/tache/${nom}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.RELAIS_TOKEN || ''}`,
+        'Content-Type': 'application/json',
+        'X-Demande': identifiant,
+        // Livrée plus tard (téléphone gelé), le téléphone la refuse.
+        'X-Expire': String((Date.now() + DELAI_REPONSE_RELAIS_MS) / 1000),
+      },
+      body: JSON.stringify(inputs),
+    });
+    if (reponse.ok) return 'accepte';
+    return reponse.status < 500 ? 'refuse' : 'incertain';
+  } catch {
+    return 'incertain';
+  }
+}
+
 async function lancer(env, fichier, inputs) {
   const reponse = await fetch(
     `https://api.github.com/repos/${REPO}/actions/workflows/${fichier}/dispatches`,
@@ -379,6 +423,26 @@ export default {
       if (!corps || !corps.inputs || !corps.inputs.jours) return new Response('Bad request', { status: 400 });
       const ok = await lancer(env, 'controle_stocks.yml', corps.inputs);
       console.log(`contrôle de stock repassé par le téléphone → GitHub : ${ok ? 'ok' : 'échec'}`);
+      return new Response(null, { status: ok ? 204 : 502 });
+    }
+
+    // Tâche proposée au téléphone par son workflow GitHub.
+    const tache = url.pathname.match(/^\/(tache|secours-tache)\/(\w+)$/);
+    if (tache && TACHES.has(tache[2])) {
+      if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
+      const [, route, nom] = tache;
+      let corps = null;
+      try { corps = await request.json(); } catch {}
+      if (!corps || typeof corps.inputs !== 'object') return new Response('Bad request', { status: 400 });
+      if (route === 'tache') {
+        const etat = await confierTache(env, nom, corps.inputs || {}, String(corps.id || ''));
+        console.log(`${nom} proposé au téléphone : ${etat}`);
+        return Response.json({ etat });
+      }
+      // Tâche échouée ou interrompue sur le téléphone. secours = true : le
+      // workflow l'exécute sans la proposer de nouveau au téléphone.
+      const ok = await lancer(env, `${nom}.yml`, { ...corps.inputs, secours: 'true' });
+      console.log(`${nom} repassé par le téléphone → GitHub : ${ok ? 'ok' : 'échec'}`);
       return new Response(null, { status: ok ? 204 : 502 });
     }
 

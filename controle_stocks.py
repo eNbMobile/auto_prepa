@@ -313,7 +313,9 @@ def ajouter_lignes_config_drive(nom, lignes):
     en cas d'échec (fichier introuvable, Drive inaccessible, etc.)."""
     if not lignes:
         return True
-    contenu = _lire_config_drive(nom) or ""
+    contenu = _lire_config_drive(nom)
+    if contenu is None:
+        return False   # sinon le fichier serait remplacé par les seules lignes
     if contenu and not contenu.endswith("\n"):
         contenu += "\n"
     return ecrire_config_drive(nom, contenu + "\n".join(lignes) + "\n")
@@ -775,15 +777,16 @@ def publier_vms_mobudrive(gencods, vms_map):
         q=f"name='{nom_fichier}' and '{DRIVE_BONS_FOLDER_ID}' in parents and trashed=false",
         fields="files(id)",
     ).execute()
-    # L'ancien vms.xlsx va à la corbeille Drive (restaurable), pas écrasé.
-    for f in res.get("files", []):
-        svc.files().update(fileId=f["id"], body={"trashed": True}).execute()
     media = MediaFileUpload(
         chemin_local,
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         resumable=False)
     svc.files().create(body={"name": nom_fichier, "parents": [DRIVE_BONS_FOLDER_ID]},
                        media_body=media, fields="id").execute()
+    # L'ancien vms.xlsx va à la corbeille Drive (restaurable), pas écrasé, et
+    # seulement une fois le nouveau déposé.
+    for f in res.get("files", []):
+        svc.files().update(fileId=f["id"], body={"trashed": True}).execute()
     print(f"  {nom_fichier} → Drive MobUDrive_Bons OK")
     try:
         import auto_prepa as ap
@@ -2086,7 +2089,8 @@ def _trouver_dossier_drive(svc, parent_id, name):
         ).execute()
         files = res.get("files", [])
         return files[0]["id"] if files else None
-    except Exception:
+    except Exception as e:
+        print(f"  Recherche du dossier Drive {name} échouée : {type(e).__name__}")
         return None
 
 

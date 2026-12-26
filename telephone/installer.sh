@@ -40,6 +40,9 @@ GMAIL_PUSH_TOKEN=''
 TELEPHONE_TOKEN=''
 # Jeton du tunnel (Zero Trust → Réseaux → Tunnels → auto-prepa → jeton)
 TUNNEL_TOKEN=''
+# Facultatif : alerte de consommation R2 de la routine du soir (sinon GitHub)
+CLOUDFLARE_API_TOKEN=''
+CLOUDFLARE_ACCOUNT_ID=''
 CONF
   chmod 600 ~/.auto_prepa.env
   echo "   → à remplir : nano ~/.auto_prepa.env"

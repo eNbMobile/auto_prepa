@@ -81,12 +81,13 @@ def publier(chemin_local, dossier=None, ventes=None):
         fields="files(id)",
     ).execute()
     existants = res.get("files", [])
-    # L'ancien stock.xlsx va à la corbeille Drive (restaurable), pas écrasé.
-    for f in existants:
-        svc.files().update(fileId=f["id"], body={"trashed": True}).execute()
     media = MediaFileUpload(filtre, mimetype=_MIME_XLSX, resumable=False)
     svc.files().create(body={"name": NOM_FICHIER, "parents": [dossier]},
                        media_body=media, fields="id").execute()
+    # L'ancien stock.xlsx va à la corbeille Drive (restaurable), pas écrasé, et
+    # seulement une fois le nouveau déposé : l'appli n'est jamais sans stock.
+    for f in existants:
+        svc.files().update(fileId=f["id"], body={"trashed": True}).execute()
     print(f"  {NOM_FICHIER} → Drive MobUDrive_Bons OK")
     try:
         import auto_prepa as ap
