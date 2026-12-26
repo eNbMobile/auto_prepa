@@ -341,13 +341,18 @@ def ecrire_config_drive(nom, contenu):
             file_id = files[0]["id"]
         else:
             file_id = _config_drive_index[nom]
-        media = MediaIoBaseUpload(io.BytesIO(contenu.encode("utf-8")),
-                                  mimetype="text/csv", resumable=False)
-        svc.files().update(fileId=file_id, media_body=media).execute()
+        # Par morceaux de 1 Mo : envoyé d'un bloc, gencod_nomenclatures.csv
+        # (16 Mo) dépasse le délai de 60 s sur le réseau du téléphone. Drive ne
+        # remplace le fichier qu'une fois l'envoi complet.
+        media = MediaIoBaseUpload(io.BytesIO(contenu.encode("utf-8")), mimetype="text/csv",
+                                  chunksize=1024 * 1024, resumable=bool(contenu))
+        svc.files().update(fileId=file_id, media_body=media).execute(num_retries=3)
         _config_drive_cache[nom] = contenu
         return True
     except Exception as e:
-        print(f"  ecrire_config_drive({nom}) échoué : {e}")
+        # Erreur HTTP : le code seul, le message contient l'URL Drive du fichier.
+        resp = getattr(e, "resp", None)
+        print(f"  ecrire_config_drive({nom}) échoué : {f'HTTP {resp.status}' if resp else e}")
         return False
 
 def charger_libelles_dict():
