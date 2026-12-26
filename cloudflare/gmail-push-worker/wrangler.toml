@@ -4,9 +4,12 @@ compatibility_date = "2024-11-01"
 
 # Déclencheurs planifiés (UTC) :
 #  - 03h17 : renouvellement de la surveillance Gmail (users.watch expire au
-#    bout de 7 jours).
+#    bout de 7 jours) ;
+#  - 19h à 22h : routine du soir (lundi à samedi, 21h à Paris) et cumul des
+#    ventes de la semaine (dimanche, 23h à Paris). L'heure de Paris est vérifiée
+#    dans src/index.js (PLANNING) ; un seul cron, 5 au plus par compte.
 [triggers]
-crons = ["17 3 * * *"]
+crons = ["17 3 * * *", "0 19-22 * * *"]
 # Filet de sécurité aut_prep (relance toutes les 10 min, source=filet) :
 # désactivé à la demande le 14/10/2026. Pour le réactiver, ajouter
 # "*/10 * * * *" à la liste ci-dessus ; le code est toujours dans src/index.js.

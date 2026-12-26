@@ -55,8 +55,9 @@
  *  - le garde-fou anti-blocage (alarme) relance toujours sur GitHub : si un
  *    cycle confié au téléphone ne s'est jamais terminé, on ne le lui redonne pas.
  *
- * Déclencheurs planifiés (wrangler.toml) : renouvellement quotidien de la
- * surveillance Gmail (gmail_watch.yml). Le filet de sécurité toutes les
+ * Déclencheurs planifiés (wrangler.toml) : routine du soir et cumul de la
+ * semaine (PLANNING, directement sur le téléphone, GitHub en secours) et
+ * renouvellement quotidien de la surveillance Gmail (gmail_watch.yml). Le filet de sécurité toutes les
  * 10 minutes est désactivé (cron retiré de wrangler.toml) mais reste géré
  * ici s'il est réactivé.
  */
@@ -87,6 +88,71 @@ const TACHES = new Set([
   'routine_soir', 'ajouter_nomenclature', 'calculer_stocks_insuffisants',
   'cumul_ventes_semaine', 'manquants',
 ]);
+
+// Tâches lancées à heure fixe, heure de Paris (jours : 0 = dimanche).
+const CRON_PLANNING = '0 19-22 * * *';
+const PLANNING = [
+  { nom: 'routine_soir', jours: [1, 2, 3, 4, 5, 6], heure: 21 },
+  { nom: 'cumul_ventes_semaine', jours: [0], heure: 23 },
+];
+const PAUSE_ESSAIS_MS = 10 * 1000;
+// Tant que l'ancien cronjob externe n'est pas désactivé, la même tâche arrive
+// deux fois à quelques secondes d'écart : la seconde est ignorée.
+const DELAI_DOUBLON_MS = 5 * 60 * 1000;
+
+const pause = (ms) => new Promise((suite) => setTimeout(suite, ms));
+
+/** Tâches du planning à lancer à cet instant (été comme hiver). */
+function tachesPrevues(instant) {
+  const paris = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Paris', weekday: 'short', hour: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date(instant));
+  const lire = (type) => paris.find((p) => p.type === type).value;
+  const jour = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(lire('weekday'));
+  return PLANNING.filter((t) => t.heure === Number(lire('hour')) && t.jours.includes(jour))
+    .map((t) => t.nom);
+}
+
+/** Vrai si la tâche n'a pas déjà été lancée par l'autre déclencheur (planning ou cronjob). */
+async function prendre(env, nom, id) {
+  try {
+    return (await (await debounce(env).fetch('https://debounce/prendre', {
+      method: 'POST', body: JSON.stringify({ nom, id }),
+    })).json()).libre;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Lance une tâche du planning sur le téléphone ; sur GitHub seulement s'il ne
+ * la prend pas. Mêmes essais que confier_telephone.py : un relais qui redémarre
+ * revient en quelques secondes, et après une réponse perdue on insiste pour
+ * savoir si le téléphone a la tâche (même identifiant : jamais prise deux fois).
+ */
+async function lancerPlanifiee(env, nom, instant) {
+  const id = `cron-${nom}-${instant}`;
+  if (!(await prendre(env, nom, id))) {
+    console.log(`${nom} : déjà lancé par le cronjob externe`);
+    return;
+  }
+  let etat;
+  for (let essai = 0, essais = 3; essai < essais; essai++) {
+    if (essai) await pause(PAUSE_ESSAIS_MS);
+    etat = await confierTache(env, nom, {}, id);
+    console.log(`${nom} (planning) proposé au téléphone : ${etat}`);
+    if (etat === 'accepte') return;
+    if (etat === 'refuse') break;
+    if (etat === 'incertain') essais = 8;
+  }
+  for (let essai = 0; essai < 5; essai++) {
+    if (essai) await pause(3 * PAUSE_ESSAIS_MS);
+    const ok = await lancer(env, `${nom}.yml`, { secours: 'true' }).catch(() => false);
+    console.log(`${nom} (planning) → GitHub : ${ok ? 'ok' : 'échec'}`);
+    if (ok) return;
+  }
+  throw new Error(`${nom} : ni le téléphone ni GitHub`);
+}
 
 /**
  * Propose une tâche au téléphone, pour le workflow GitHub du même nom
@@ -249,6 +315,17 @@ export class Debounce {
 
       await this.demarrer(now);
       return Response.json({ action: 'lancer', battement: e.battement });
+    }
+
+    if (url.pathname === '/prendre') {
+      const { nom, id } = await request.json();
+      const planifiee = (n) => n.startsWith('cron-');
+      const vue = await this.ctx.storage.get(`prise:${nom}`);
+      if (vue && now - vue.quand < DELAI_DOUBLON_MS && planifiee(vue.id) !== planifiee(id)) {
+        return Response.json({ libre: false });
+      }
+      await this.ctx.storage.put(`prise:${nom}`, { id, quand: now });
+      return Response.json({ libre: true });
     }
 
     if (url.pathname === '/battement') {
@@ -435,6 +512,13 @@ export default {
       try { corps = await request.json(); } catch {}
       if (!corps || typeof corps.inputs !== 'object') return new Response('Bad request', { status: 400 });
       if (route === 'tache') {
+        // Sans paramètre : peut-être l'ancien cronjob, en double du planning.
+        const inputs = Object.values(corps.inputs || {});
+        if (PLANNING.some((t) => t.nom === nom) && !inputs.some((v) => v && v !== 'false')
+            && !(await prendre(env, nom, String(corps.id || '')))) {
+          console.log(`${nom} : déjà lancé par le planning, demande ignorée`);
+          return Response.json({ etat: 'accepte' });
+        }
         const etat = await confierTache(env, nom, corps.inputs || {}, String(corps.id || ''));
         console.log(`${nom} proposé au téléphone : ${etat}`);
         return Response.json({ etat });
@@ -481,7 +565,10 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
-    if (event.cron === '17 3 * * *') {
+    if (event.cron === CRON_PLANNING) {
+      await Promise.all(tachesPrevues(event.scheduledTime)
+        .map((nom) => lancerPlanifiee(env, nom, event.scheduledTime)));
+    } else if (event.cron === '17 3 * * *') {
       ctx.waitUntil(lancer(env, 'gmail_watch.yml', {}));
     } else {
       // force=true : la fenêtre horaire du workflow suppose un démarrage à la
