@@ -1192,7 +1192,8 @@ def executer_tache(nom, chemin):
 
                 log.write(f"étape {numero} : {args[0] if script == 'bootstrap.py' else script}\n")
                 code = lancer_horodate([sys.executable, os.path.join(ICI, script), *args], log, debut,
-                                       max(1, fin - debut), sur_ligne, cwd=work_dir, env=env,
+                                       max(1, fin - (time.time() if nom == "anticipation_commandes" else debut)),
+                                       sur_ligne, cwd=work_dir, env=env,
                                        start_new_session=True, doux=nom != "anticipation_commandes",
                                        au_depart=noter_processus)
                 a_repasser = bool(incidents) or (code != 0 and not mail.is_set())

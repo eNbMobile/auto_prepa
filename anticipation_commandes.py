@@ -175,7 +175,7 @@ def _parser_lignes_anticipation(contenu, numero_commande):
         ligne = _RE_LEADING_SEQ.sub(r'\1', ligne)
         champs = ligne.split(';')
         if len(champs) < _NB_CHAMPS_MIN:
-            print(f"    [{numero_commande}] ligne ignoree ({len(champs)} champ(s)) : {ligne[:120]}")
+            print(f"    [{numero_commande}] ligne ignoree ({len(champs)} champ(s))")
             continue
 
         m_heure = _RE_HEURE.search(champs[_IDX_JOUR_HEURE])
@@ -696,11 +696,11 @@ def _envoyer_par_morceaux(gmail_svc, message):
     refuse ce mode (rien n'est alors parti), envoi d'un bloc."""
     media = MediaIoBaseUpload(io.BytesIO(message), mimetype="message/rfc822",
                               chunksize=envoi_morceaux.TAILLE_MORCEAU, resumable=True)
+    requete = gmail_svc.users().messages().send(userId="me", body={}, media_body=media)
     try:
-        envoi_morceaux.envoyer(
-            gmail_svc.users().messages().send(userId="me", body={}, media_body=media))
+        envoi_morceaux.envoyer(requete)
     except HttpError as e:
-        if not 400 <= int(e.resp.status) < 500:
+        if requete.resumable_uri or not 400 <= int(e.resp.status) < 500:
             raise
         print(f"  Envoi par morceaux refuse (HTTP {e.resp.status}) : envoi d'un bloc")
         raw = base64.urlsafe_b64encode(message).decode()
@@ -1380,6 +1380,17 @@ def _reinitialiser_dossier_jour_anticipation(drive_svc, folder_id, dossier_jj_mm
     return orphelins, arrivees
 
 
+def _deja_partie(drive_svc, folder_id, dossier_jj_mm, contenu_jour):
+    """Vrai si plus aucune commande du PDF n'est au brouillon : un autre
+    lancement (GitHub en secours du telephone, ou l'inverse) l'a envoye pendant
+    la generation du PDF. Dans le doute, on envoie."""
+    try:
+        actuel, _ = telecharger_texte_dossier(drive_svc, folder_id, f"bon_anticipation_{dossier_jj_mm}.txt")
+    except Exception:
+        return False
+    return not set(commandes_du_pdf(actuel)) & set(commandes_du_pdf(contenu_jour))
+
+
 def main():
     os.makedirs(ap.WORK_DIR, exist_ok=True)
 
@@ -1448,6 +1459,11 @@ def main():
         print("  Aucun produit a anticiper dans le brouillon du jour — rien a envoyer.")
         return
 
+    if _deja_partie(drive_svc, folder_id, dossier_jj_mm, contenu_jour):
+        print("  Anticipation envoyee entre-temps par un autre lancement — rien a envoyer.")
+        os.remove(chemin_pdf)
+        return
+
     try:
         # Le mail passe AVANT l'archivage du PDF : un timeout Drive sur
         # l'archivage bloquait l'envoi (30/10). Sans mail, le run echoue et
@@ -1455,8 +1471,22 @@ def main():
         if not _envoyer_email_resultat(gmail_svc, dossier_jj_mm, chemin_pdf):
             print("  ERREUR : mail d'anticipation non envoye — brouillon conserve.")
             sys.exit(1)
-        # Archive du PDF secondaire (relue nulle part) : un echec ne doit pas
-        # empecher de noter les commandes envoyees, sinon elles repartiraient.
+        with open(chemin_pdf, "rb") as f:
+            pdf_envoye = f.read()
+        _maj_fichier_commandes_envoyees(
+            drive_svc, commandes_du_pdf(contenu_jour), dossier_mm_aaaa, dossier_jj_mm)
+        _archiver_contenu_envoye(drive_svc, contenu_jour, dossier_mm_aaaa, dossier_jj_mm)
+        orphelins, arrivees = _reinitialiser_dossier_jour_anticipation(
+            drive_svc, folder_id, dossier_jj_mm, dossier_mm_aaaa, contenu_jour)
+        _envoyer_email_commandes_orphelines(gmail_svc, dossier_jj_mm, orphelins)
+        _envoyer_email_commandes_arrivees_pendant_envoi(gmail_svc, dossier_jj_mm, arrivees)
+        _envoyer_email_annulees_rattrapees(gmail_svc, dossier_jj_mm, annulees_rattrapees)
+        # Archive du PDF secondaire (relue nulle part), donc en dernier : lente
+        # ou en echec, elle ne retarde ni la note des commandes envoyees ni le
+        # nettoyage du brouillon, sans quoi elles repartiraient. Reecrit : le
+        # nettoyage a pu regenerer un PDF du meme nom.
+        with open(chemin_pdf, "wb") as f:
+            f.write(pdf_envoye)
         archive_ok = False
         for essai in range(3):
             if essai:
@@ -1470,14 +1500,6 @@ def main():
             print(f"\n{nom_pdf} => Drive Anticipation/archives OK")
         else:
             print(f"::warning::{nom_pdf} envoye par mail mais non archive sur Drive")
-        _maj_fichier_commandes_envoyees(
-            drive_svc, commandes_du_pdf(contenu_jour), dossier_mm_aaaa, dossier_jj_mm)
-        _archiver_contenu_envoye(drive_svc, contenu_jour, dossier_mm_aaaa, dossier_jj_mm)
-        orphelins, arrivees = _reinitialiser_dossier_jour_anticipation(
-            drive_svc, folder_id, dossier_jj_mm, dossier_mm_aaaa, contenu_jour)
-        _envoyer_email_commandes_orphelines(gmail_svc, dossier_jj_mm, orphelins)
-        _envoyer_email_commandes_arrivees_pendant_envoi(gmail_svc, dossier_jj_mm, arrivees)
-        _envoyer_email_annulees_rattrapees(gmail_svc, dossier_jj_mm, annulees_rattrapees)
     finally:
         if os.path.exists(chemin_pdf):
             os.remove(chemin_pdf)

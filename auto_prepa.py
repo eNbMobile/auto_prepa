@@ -1031,7 +1031,9 @@ def archiver_resultat_anticipation_drive(drive_svc, local_path, dossier_mm_aaaa,
         print(f"    {filename} => Drive {path}/ OK")
         return True
     except Exception as e:
-        print(f"    Archivage Drive {path}/ echoue : {e}")
+        # Erreur HTTP : le code seul, le message contient l'URL Drive du fichier.
+        resp = getattr(e, "resp", None)
+        print(f"    Archivage Drive {path}/ echoue : {f'HTTP {resp.status}' if resp else e}")
         return False
 
 def deposer_fichier_jour_anticipation(drive_svc, local_path, dossier_mm_aaaa, dossier_jj_mm):
@@ -1068,7 +1070,9 @@ def deposer_fichier_jour_anticipation(drive_svc, local_path, dossier_mm_aaaa, do
         print(f"    {filename} => Drive {path}/ OK")
         return True
     except Exception as e:
-        print(f"    Depot Drive {path}/ echoue : {e}")
+        # Erreur HTTP : le code seul, le message contient l'URL Drive du fichier.
+        resp = getattr(e, "resp", None)
+        print(f"    Depot Drive {path}/ echoue : {f'HTTP {resp.status}' if resp else e}")
         return False
 
 def _declencher_anticipation(event_type, libelle, payload):

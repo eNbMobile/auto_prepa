@@ -141,8 +141,12 @@ async function tacheFinie(env, id) {
   return false;
 }
 
-/** Vrai si la tâche n'a pas déjà été lancée par l'autre déclencheur (planning ou cronjob). */
+const surveillee = (nom) => PLANNING.some((t) => t.nom === nom && t.surveiller);
+
+/** Vrai si la tâche n'a pas déjà été lancée par l'autre déclencheur (planning ou cronjob).
+ *  Une tâche surveillée passe toujours : un second passage n'envoie rien. */
 async function prendre(env, nom, id) {
+  if (surveillee(nom)) return true;
   try {
     return (await (await debounce(env).fetch('https://debounce/prendre', {
       method: 'POST', body: JSON.stringify({ nom, id }),
@@ -170,7 +174,7 @@ async function lancerPlanifiee(env, nom, instant) {
     etat = await confierTache(env, nom, {}, id);
     console.log(`${nom} (planning) proposé au téléphone : ${etat}`);
     if (etat === 'accepte') {
-      if (!PLANNING.some((t) => t.nom === nom && t.surveiller) || await tacheFinie(env, id)) return;
+      if (!surveillee(nom) || await tacheFinie(env, id)) return;
       console.log(`${nom} : pas terminé sur le téléphone`);
     }
     if (etat === 'accepte' || etat === 'refuse') break;
