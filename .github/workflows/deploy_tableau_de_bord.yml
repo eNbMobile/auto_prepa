@@ -61,8 +61,8 @@ jobs:
             echo "::error::Secrets CLOUDFLARE_API_TOKEN et/ou CLOUDFLARE_ACCOUNT_ID absents du dépôt : déploiement impossible."
             exit 1
           fi
-          # Téléphone (carte « Déplacer commandes ») : même binding Workers VPC
-          # que gmailpush. Sans ce secret, la carte passe par GitHub Actions.
+          # Téléphone (cartes « Déplacer commandes » et « Contrôle Stocks ») : même binding Workers VPC
+          # que gmailpush. Sans ce secret, elles passent par GitHub Actions.
           WRANGLER=wrangler@3.114.0
           if [ -n "$TELEPHONE_VPC_ID" ]; then
             printf '\n[[vpc_services]]\nbinding = "TELEPHONE"\nservice_id = "%s"\n' "$TELEPHONE_VPC_ID" >> wrangler.toml

@@ -1,5 +1,8 @@
 name: Contrôle Stocks
 
+# Secours : la carte « Contrôle Stocks » du tableau de bord s'exécute d'abord
+# sur le téléphone (relais_telephone.py).
+
 on:
   workflow_dispatch:
     inputs:

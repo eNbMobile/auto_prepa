@@ -366,3 +366,138 @@ def test_deplacer_par_http(monkeypatch, tmp_path):
         assert file_runs.empty()
     finally:
         serveur.shutdown()
+
+
+# ── Contrôle de stock ────────────────────────────────────────────────────────
+
+FAUX_BOOTSTRAP = """
+import os, sys
+open("j.xlsx", "w").close()
+print("bootstrap", sys.argv[1:])
+"""
+FAUX_CONTROLE = """
+import os, sys
+print("controle", sys.argv[1:], os.path.exists("j.xlsx"))
+print("isole", all(os.environ[v].startswith(os.path.dirname(os.path.abspath("j.xlsx"))) for v in ("HOME", "WORK_DIR", "BDC_DIR")))
+print("  Email envoyé.")
+"""
+
+
+def _controle(monkeypatch, tmp_path, script, inputs={"jours": "2", "date": "24/12/2026"}):
+    (tmp_path / "bootstrap.py").write_text(FAUX_BOOTSTRAP)
+    (tmp_path / "controle_stocks.py").write_text(script)
+    monkeypatch.setattr(rt, "ICI", str(tmp_path))
+    monkeypatch.setattr(rt, "DOSSIER_LOGS", str(tmp_path / "logs"))
+    monkeypatch.setattr(rt, "DOSSIER_CONTROLES", str(tmp_path / "file"))
+    monkeypatch.setattr(rt, "mettre_a_jour_code", lambda: None)
+    monkeypatch.setattr(rt, "dependances_controle", lambda log: True)
+    github = []
+    monkeypatch.setattr(rt, "controle_sur_github", lambda i: github.append(i) or True)
+    rt.deposer_demande(rt.DOSSIER_CONTROLES, inputs)
+    rt.executer_controle(str(next((tmp_path / "file").iterdir())))
+    assert list((tmp_path / "file").iterdir()) == []
+    return github, next((tmp_path / "logs").glob("*-controle.log")).read_text()
+
+
+def test_controle_execute_sur_le_telephone(monkeypatch, tmp_path):
+    github, log = _controle(monkeypatch, tmp_path, FAUX_CONTROLE)
+    assert github == []
+    assert "bootstrap ['download_stocks.py', '--jours', '2', '--date', '24/12/2026']" in log
+    assert ("controle ['j1.xlsx', 'j.xlsx', '--jours', '2', '--date', '24/12/2026', '--upload'] True") in log
+    assert "isole True" in log
+
+
+def test_controle_sans_date(monkeypatch, tmp_path):
+    _, log = _controle(monkeypatch, tmp_path, FAUX_CONTROLE, {"jours": "1"})
+    assert "['j1.xlsx', 'j.xlsx', '--jours', '1', '--upload']" in log
+
+
+@pytest.mark.parametrize("script, attendu", [
+    ("import sys; sys.exit(1)", 1),
+    ("print('  Email échoué : HttpError')", 1),                        # code 0, mail non parti
+    ("print('  Drive inaccessible : x'); print('  Email envoyé.')", 1),  # données incomplètes
+    ("print('  Lecture commandes_annulees.txt echouee : x')", 1),
+    ("print('    Dossier Drive GITHUB/Annulations introuvable : x')", 1),
+    ("print('  _lire_config_drive(gencod_adresses.csv) échoué : x')", 1),
+    ("print('  _lire_config_drive(libelles_dict.csv) échoué : x')", 0),
+    ("import sys; print('  Email envoyé.'); sys.exit(1)", 0),          # pas de second mail
+    ("print('rien à signaler')", 0),
+])
+def test_controle_repasse_a_github(monkeypatch, tmp_path, script, attendu):
+    github, _ = _controle(monkeypatch, tmp_path, script)
+    assert github == [{"jours": "2", "date": "24/12/2026"}] * attendu
+
+
+def test_controle_interrompu_ou_sans_reseau_n_est_pas_perdu(monkeypatch, tmp_path):
+    import os
+    import time
+    monkeypatch.setattr(rt, "DOSSIER_CONTROLES", str(tmp_path))
+    monkeypatch.setattr(rt, "INTERVALLE_REPASSER_S", 0)
+    appels = []
+    # Deux essais sans réseau, puis GitHub prend la demande.
+    monkeypatch.setattr(rt, "controle_sur_github", lambda i: appels.append(i) or len(appels) >= 3)
+    (tmp_path / "1.json.en_cours").write_text('{"jours": "1", "date": ""}')
+    (tmp_path / "2.json.a_repasser").write_text('{"jours": "7", "date": ""}')
+    os.utime(tmp_path / "2.json.a_repasser", (0, 0))   # trop ancien
+    arret = threading.Event()
+    tache = threading.Thread(target=rt.boucle_controles, args=(arret,))
+    tache.start()
+    fin = time.time() + 15
+    while list(tmp_path.iterdir()) and time.time() < fin:
+        time.sleep(0.1)
+    arret.set()
+    tache.join(5)
+    assert appels == [{"jours": "1", "date": ""}] * 3
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_controle_dossier_impossible_repasse_a_github(monkeypatch, tmp_path):
+    monkeypatch.setattr(rt.os, "makedirs", _refuse_travail(rt.os.makedirs))
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "x-controle.log").write_text("")
+    github, _ = _controle(monkeypatch, tmp_path, FAUX_CONTROLE)
+    assert len(github) == 1
+
+
+def _refuse_travail(vrai):
+    def makedirs(chemin, *a, **k):
+        if str(chemin).endswith("travail"):
+            raise OSError("disque plein")
+        return vrai(chemin, *a, **k)
+    return makedirs
+
+
+def test_delai_depasse_arrete_aussi_les_enfants():
+    import io
+    import sys
+    import time
+    enfant = "import subprocess, sys; subprocess.run([sys.executable, '-c', 'import time; time.sleep(20)'])"
+    debut = time.time()
+    code = rt.lancer_horodate([sys.executable, "-c", enfant], io.StringIO(), debut, 1,
+                              start_new_session=True)
+    assert code == "timeout" and time.time() - debut < 10
+
+
+def test_controle_par_http(monkeypatch, tmp_path):
+    monkeypatch.setattr(rt, "DOSSIER_CONTROLES", str(tmp_path))
+    serveur, file_runs = _serveur(monkeypatch)
+
+    def envoyer(jeton, corps):
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{serveur.server_port}/controle", data=json.dumps(corps).encode(),
+            headers={"Authorization": f"Bearer {jeton}"})
+        try:
+            return urllib.request.urlopen(req, timeout=5).status
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    try:
+        assert envoyer("mauvais", {"jours": "1"}) == 403
+        for invalide in ({"jours": "8"}, {"jours": "1", "date": "24/12"}, ["1"]):
+            assert envoyer("secret", invalide) == 400
+        assert list(tmp_path.iterdir()) == []
+        assert envoyer("secret", {"jours": "1"}) == 202
+        assert json.loads(next(tmp_path.iterdir()).read_text()) == {"jours": "1", "date": ""}
+        assert file_runs.empty()
+    finally:
+        serveur.shutdown()
