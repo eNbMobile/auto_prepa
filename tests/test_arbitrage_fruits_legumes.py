@@ -89,6 +89,20 @@ class TestCodeNomenclatureRayon(unittest.TestCase):
     def test_absent(self):
         self.assertIsNone(afl.code_nomenclature_rayon(self.CONTENU, "U"))
 
+    def test_code_general_prefere_au_premier_du_rayon(self):
+        contenu = "0100000;POMELOS;R\n" + self.CONTENU
+        self.assertEqual(afl.code_nomenclature_rayon(contenu, "R", "FRUITS"), "0200000")
+
+    def test_premier_du_rayon_sans_code_general(self):
+        self.assertEqual(
+            afl.code_nomenclature_rayon("0100000;POMELOS;R\n", "R", "FRUITS"), "0100000")
+
+    def test_zone_immediate_utilise_le_code_general(self):
+        contenu = "0100000;POMELOS;R\n" + self.CONTENU
+        self.assertEqual(
+            afl.zones_immediates([("123", "POMMES GALA FRANCE", "")], {}, contenu),
+            [("123", "POMMES GALA FRANCE", "0200000")])
+
 
 class TestArbitrer(unittest.TestCase):
     def test_repartition(self):
