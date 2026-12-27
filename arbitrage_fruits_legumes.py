@@ -145,6 +145,7 @@ PAYS = {
 
 LETTRE_FRUIT  = "R"   # cf. adresses_inconnues.RAYONS_EXCLUS
 LETTRE_LEGUME = "S"
+LIBELLE_FRUITS = "FRUITS"   # code général du rayon dans chemin_prepa_ramasse.csv
 
 
 def _normaliser(texte):
@@ -191,16 +192,21 @@ def classifier_fruit_legume(libelle):
     return ("fruit" if est_fruit else "legume"), None
 
 
-def code_nomenclature_rayon(contenu_chemin_ramasse, lettre):
+def code_nomenclature_rayon(contenu_chemin_ramasse, lettre, libelle_general=None):
     """Cherche dans chemin_prepa_ramasse.csv ('clé;libellé_rayon;lettre',
-    cf. controle_stocks.charger_ordre_chemin_prepa) le premier code de
-    nomenclature (clé numérique) déjà routé vers le rayon `lettre`. Retourne
-    ce code (à réutiliser pour un nouveau gencod du même rayon), ou None."""
+    cf. controle_stocks.charger_ordre_chemin_prepa) un code de nomenclature
+    (clé numérique) déjà routé vers le rayon `lettre` : celui dont le libellé
+    est `libelle_general` s'il existe (ex. "FRUITS", plutôt que "POMELOS" qui
+    est listé avant), sinon le premier du rayon. Retourne ce code (à
+    réutiliser pour un nouveau gencod du même rayon), ou None."""
+    premier = None
     for ligne in (contenu_chemin_ramasse or "").splitlines():
         champs = ligne.strip().split(";")
         if len(champs) >= 3 and champs[0].isdigit() and champs[2].strip() == lettre:
-            return champs[0].strip()
-    return None
+            if libelle_general and champs[1].strip() == libelle_general:
+                return champs[0].strip()
+            premier = premier or champs[0].strip()
+    return premier
 
 
 def arbitrer(produits, nomenclatures):
@@ -238,7 +244,7 @@ def zones_immediates(produits, nomenclatures, contenu_chemin_ramasse):
     Retourne [(gencod, libelle, code_nomenclature)] : le code du rayon fruits
     (R) ou légumes (S) lu dans chemin_prepa_ramasse.csv. Les cas douteux ne
     sont pas retenus (ils restent pour l'arbitrage du soir)."""
-    code = {"fruit": code_nomenclature_rayon(contenu_chemin_ramasse, LETTRE_FRUIT),
+    code = {"fruit": code_nomenclature_rayon(contenu_chemin_ramasse, LETTRE_FRUIT, LIBELLE_FRUITS),
             "legume": code_nomenclature_rayon(contenu_chemin_ramasse, LETTRE_LEGUME)}
     zones, vus = [], set()
     for gencod, libelle, _ in produits:
@@ -263,7 +269,7 @@ def ajouter_nomenclatures(cs, ajouts):
     if not ajouts:
         return []
     contenu_chemin = cs._lire_config_drive("chemin_prepa_ramasse.csv") or ""
-    code_fruit  = code_nomenclature_rayon(contenu_chemin, LETTRE_FRUIT)
+    code_fruit  = code_nomenclature_rayon(contenu_chemin, LETTRE_FRUIT, LIBELLE_FRUITS)
     code_legume = code_nomenclature_rayon(contenu_chemin, LETTRE_LEGUME)
 
     a_ecrire, reportes = [], []
