@@ -5,8 +5,8 @@ tâche, par le worker « gmailpush » (tunnel privé vers relais_telephone.py).
 Écrit pris=1 dans GITHUB_OUTPUT si le téléphone s'en charge ; il repasse alors
 lui-même la tâche à GitHub en cas d'échec. Sinon (téléphone absent, muet, ou
 refus), pris=0 et le workflow exécute la tâche ; sauf si le worker
-garde la demande d'un téléphone muet (il la lancera plus tard, DELAIS) ou si le
-relais GitHub est suspendu (carte de la page wf) : pris=1, rien à exécuter ici. Un nouvel essai porte le même
+garde la demande d'un téléphone muet (il la lancera plus tard : DELAIS, ou relais
+GitHub suspendu depuis la page wf) : pris=1, rien à exécuter ici. Un nouvel essai porte le même
 identifiant : le téléphone ne la prend jamais deux fois.
 
 Usage : confier_telephone.py <nom du workflow>
@@ -26,13 +26,11 @@ PAUSE_S = 10   # un relais qui redémarre est de retour en 5 s
 # Après une réponse perdue, le téléphone a peut-être la tâche : insister plus
 # longtemps pour le savoir, plutôt que de l'exécuter des deux côtés.
 ESSAIS_INCERTAIN = 8
-SANS_SUITE = {"reporte": "Téléphone muet : le worker lancera la tâche à son retour, ou sur GitHub plus tard.",
-              "suspendu": "Relais GitHub suspendu : tâche non exécutée."}
 
 
 def proposer(nom, inputs, demande):
     """« accepte », « refuse », « absent », « incertain », ou l'erreur ;
-    téléphone muet : « github », « reporte » ou « suspendu », décidé par le worker."""
+    téléphone muet : « github » ou « reporte », décidé par le worker."""
     url = f"{URL_WORKER}/tache/{nom}?" + urllib.parse.urlencode({"token": os.environ.get("JETON", "")})
     req = urllib.request.Request(
         url, data=json.dumps({"inputs": inputs, "id": demande}).encode(),
@@ -59,11 +57,11 @@ def main():
         pris = etat == "accepte"
         if etat == "incertain" or etat.startswith("erreur"):
             essais = ESSAIS_INCERTAIN
-        if pris or etat in ("refuse", "github", *SANS_SUITE) or etat.startswith("erreur HTTPError 4"):
+        if pris or etat in ("refuse", "github", "reporte") or etat.startswith("erreur HTTPError 4"):
             break
-    if etat in SANS_SUITE:
+    if etat == "reporte":
         pris = True
-        print(SANS_SUITE[etat])
+        print("Téléphone muet : le worker lancera la tâche à son retour, ou sur GitHub plus tard.")
     else:
         print("Tâche confiée au téléphone." if pris else "Tâche exécutée sur GitHub.")
     with open(os.environ["GITHUB_OUTPUT"], "a") as f:
