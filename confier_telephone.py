@@ -4,7 +4,8 @@ tâche, par le worker « gmailpush » (tunnel privé vers relais_telephone.py).
 
 Écrit pris=1 dans GITHUB_OUTPUT si le téléphone s'en charge ; il repasse alors
 lui-même la tâche à GitHub en cas d'échec. Sinon (téléphone absent, muet, ou
-refus), pris=0 et le workflow exécute la tâche. Un nouvel essai porte le même
+refus), pris=0 et le workflow exécute la tâche ; sauf relais GitHub suspendu
+(carte de la page wf) et téléphone muet : pris=1, la tâche n'est pas exécutée. Un nouvel essai porte le même
 identifiant : le téléphone ne la prend jamais deux fois.
 
 Usage : confier_telephone.py <nom du workflow>
@@ -24,17 +25,21 @@ PAUSE_S = 10   # un relais qui redémarre est de retour en 5 s
 # Après une réponse perdue, le téléphone a peut-être la tâche : insister plus
 # longtemps pour le savoir, plutôt que de l'exécuter des deux côtés.
 ESSAIS_INCERTAIN = 8
+SUSPENDU = ", relais suspendu"
 
 
 def proposer(nom, inputs, demande):
-    """« accepte », « refuse », « absent », « incertain », ou l'erreur."""
+    """« accepte », « refuse », « absent », « incertain », ou l'erreur ; suivi de
+    « , relais suspendu » si GitHub ne doit pas remplacer le téléphone muet."""
     url = f"{URL_WORKER}/tache/{nom}?" + urllib.parse.urlencode({"token": os.environ.get("JETON", "")})
     req = urllib.request.Request(
         url, data=json.dumps({"inputs": inputs, "id": demande}).encode(),
         headers={"Content-Type": "application/json", "User-Agent": USER_AGENT})
     try:
         with urllib.request.urlopen(req, timeout=20) as reponse:
-            return json.loads(reponse.read())["etat"]
+            resultat = json.loads(reponse.read())
+        muet = resultat["etat"] in ("absent", "incertain")
+        return resultat["etat"] + (SUSPENDU if muet and resultat.get("suspendu") else "")
     except Exception as e:
         # Jamais le message : il pourrait contenir l'URL, donc le jeton.
         return f"erreur {type(e).__name__} {getattr(e, 'code', '')}".strip()
@@ -52,11 +57,15 @@ def main():
         etat = proposer(nom, inputs, os.environ.get("DEMANDE", ""))
         print(f"Téléphone : {etat}")
         pris = etat == "accepte"
-        if etat == "incertain" or etat.startswith("erreur"):
+        if etat.startswith("incertain") or etat.startswith("erreur"):
             essais = ESSAIS_INCERTAIN
         if pris or etat == "refuse" or etat.startswith("erreur HTTPError 4"):
             break
-    print("Tâche confiée au téléphone." if pris else "Tâche exécutée sur GitHub.")
+    if etat.endswith(SUSPENDU):
+        pris = True
+        print("Relais GitHub suspendu : tâche non exécutée.")
+    else:
+        print("Tâche confiée au téléphone." if pris else "Tâche exécutée sur GitHub.")
     with open(os.environ["GITHUB_OUTPUT"], "a") as f:
         f.write(f"pris={int(pris)}\n")
 

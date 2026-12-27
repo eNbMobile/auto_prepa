@@ -22,7 +22,10 @@ def _confier(monkeypatch, tmp_path, etats):
 def test_confier_au_telephone(monkeypatch, tmp_path):
     for etats, attendu in ((["accepte"], ("1", 1)), (["refuse"], ("0", 1)),
                            (["incertain", "accepte"], ("1", 2)), (["absent"] * 3, ("0", 3)),
-                           (["incertain"] + ["absent"] * 7, ("0", 8))):
+                           (["incertain"] + ["absent"] * 7, ("0", 8)),
+                           (["absent, relais suspendu"] * 3, ("1", 3)),
+                           (["absent, relais suspendu", "accepte"], ("1", 2)),
+                           (["incertain, relais suspendu"] * 8, ("1", 8))):
         dossier = tmp_path / str(len(etats)) / (etats[0] + etats[-1])
         dossier.mkdir(parents=True)
         assert _confier(monkeypatch, dossier, etats) == attendu

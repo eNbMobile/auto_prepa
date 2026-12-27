@@ -272,7 +272,8 @@ function appelTelephone(env, chemin, options) {
 /**
  * Confie la demande au téléphone. Renvoie :
  *  - 'accepte'   : il s'en charge (et repasse lui-même à GitHub en cas d'échec) ;
- *  - 'refuse'    : il n'a rien pris (absent, muet, refus 4xx) → GitHub ;
+ *  - 'absent'    : il ne répond pas → GitHub, sauf relais suspendu ;
+ *  - 'refuse'    : il n'a rien pris (non configuré, refus 4xx) → GitHub ;
  *  - 'incertain' : demande envoyée sans confirmation. Ne pas la rejouer sur
  *    GitHub : un « lendemain » forcé serait appliqué deux fois, un contrôle
  *    de stock enverrait deux mails.
@@ -282,10 +283,10 @@ async function confierAuTelephone(env, chemin, inputs) {
   if (!env.TELEPHONE || !env.RELAIS_TOKEN) return 'refuse';
   try {
     const sante = await appelTelephone(env, '/sante');
-    if (!sante.ok) return 'refuse';
+    if (!sante.ok) return 'absent';
   } catch (err) {
-    console.log(`téléphone injoignable (${err && err.message}) → GitHub`);
-    return 'refuse';
+    console.log(`téléphone injoignable (${err && err.message})`);
+    return 'absent';
   }
   try {
     const reponse = await appelTelephone(env, chemin, {
@@ -302,6 +303,42 @@ async function confierAuTelephone(env, chemin, inputs) {
   } catch (err) {
     console.log(`téléphone sans confirmation (${err && err.message})`);
     return 'incertain';
+  }
+}
+
+/**
+ * Relais GitHub quand le téléphone ne répond pas : l'état est gardé par le
+ * Durable Object du worker gmailpush, qui l'applique aussi à ses lancements.
+ * Sans `suspendu` : lecture. Lève une erreur si l'état est inaccessible.
+ */
+async function relaisGithub(env, suspendu) {
+  const objet = env.DEBOUNCE.get(env.DEBOUNCE.idFromName('unique'));
+  const reponse = await objet.fetch('https://debounce/relais', suspendu === undefined
+    ? {} : { method: 'POST', body: JSON.stringify({ suspendu }) });
+  if (!reponse.ok) throw new Error(`HTTP ${reponse.status}`);
+  return (await reponse.json()).suspendu === true;
+}
+
+/** Carte « Relais GitHub » : GET = état, POST { suspendu } = suspendre ou réactiver. */
+async function routeRelais(request, env) {
+  if (!['GET', 'POST'].includes(request.method)) {
+    return json({ ok: false, message: 'Méthode non autorisée.' }, 405);
+  }
+  let demande;
+  if (request.method === 'POST') {
+    const corps = await request.json().catch(() => null);
+    if (!corps || typeof corps.suspendu !== 'boolean') {
+      return json({ ok: false, message: 'Requête invalide.' }, 400);
+    }
+    demande = corps.suspendu;
+  }
+  try {
+    const suspendu = await relaisGithub(env, demande);
+    if (demande !== undefined) journaliserClic(request, { file: 'relais_github' }, { suspendu }, null, 'wf');
+    return json({ ok: true, suspendu });
+  } catch (err) {
+    console.log(`relais GitHub : ${err && err.message}`);
+    return json({ ok: false, message: 'État du relais inaccessible. Réessaie.' }, 502);
   }
 }
 
@@ -635,6 +672,16 @@ const PAGE = `<!doctype html>
       <button type="button" id="vm-suivants">Voir 10 produits</button>
       <p class="status" id="vm-status" role="status"></p>
     </section>
+
+    <!--carte:relais_github-->
+    <section class="card" data-carte="relais_github">
+      <h2>Relais GitHub</h2>
+      <p class="hint">Quand le téléphone ne répond pas, GitHub prend le relais. Suspendu, GitHub ne
+        lance plus rien à sa place : les commandes attendent le retour du téléphone, les autres
+        tâches (anticipation du matin, routine du soir…) ne sont pas rattrapées.</p>
+      <button type="button" id="rg-bouton" disabled>Suspendre le relais</button>
+      <p class="status" id="rg-status" role="status">Lecture de l'état…</p>
+    </section>
 <!--fin-cartes-->
   </div>
 
@@ -653,7 +700,7 @@ const PAGE = `<!doctype html>
 (() => {
   const COLONNES = [
     ['controle_stocks', 'anticipation', 'manquants'],
-    ['generer_ventes', 'calculer_stocks_insuffisants'],
+    ['generer_ventes', 'calculer_stocks_insuffisants', 'relais_github'],
     ['deplacer_commandes', 'visuels_manquants'],
   ];
   const conteneur = document.querySelector('.cards');
@@ -716,6 +763,40 @@ document.querySelectorAll('form[data-workflow]').forEach((form) => {
     }
   });
 });
+
+// Relais GitHub : état, puis bouton suspendre / réactiver.
+(() => {
+  const bouton = document.getElementById('rg-bouton');
+  if (!bouton) return;
+  const statut = document.getElementById('rg-status');
+  let suspendu = null;
+
+  async function appeler(options) {
+    bouton.disabled = true;
+    try {
+      const reponse = await fetch('/relais-github', options);
+      const data = await reponse.json();
+      if (!data.ok) throw new Error(data.message);
+      suspendu = data.suspendu;
+      bouton.textContent = suspendu ? 'Réactiver le relais' : 'Suspendre le relais';
+      statut.className = 'status ' + (suspendu ? 'ko' : 'ok');
+      statut.textContent = suspendu ? 'Relais suspendu ⏸️' : 'Relais actif ✅';
+    } catch (err) {
+      if (suspendu === null) bouton.textContent = 'Réessayer';
+      statut.className = 'status ko';
+      statut.textContent = err.message || 'Impossible de contacter le serveur. Réessaie.';
+    } finally {
+      bouton.disabled = false;
+    }
+  }
+
+  bouton.addEventListener('click', () => appeler(suspendu === null ? undefined : {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ suspendu: !suspendu }),
+  }));
+  appeler();
+})();
 
 // Visuels manquants : 10 produits, une image collée ou choisie pour chacun.
 (() => {
@@ -1071,7 +1152,14 @@ export default {
 
       if (workflow.cheminTelephone) {
         const etat = await confierAuTelephone(env, workflow.cheminTelephone, built.inputs);
-        if (etat !== 'refuse') {
+        if (etat === 'absent' && await relaisGithub(env).catch(() => false)) {
+          journaliserClic(request, workflow, built.inputs, null, 'aucun (relais GitHub suspendu)');
+          return json({
+            ok: false,
+            message: 'Le téléphone ne répond pas et le relais GitHub est suspendu : rien n\'a été lancé.',
+          }, 503);
+        }
+        if (etat === 'accepte' || etat === 'incertain') {
           journaliserClic(request, workflow, built.inputs, null, `telephone (${etat})`);
           return etat === 'accepte'
             ? json({ ok: true, message: `${workflow.label} lancé sur le téléphone ✅ — ${built.detail}.` })
@@ -1105,6 +1193,10 @@ export default {
 
     if (url.pathname.startsWith('/visuels/') && env.VISUELS && !hiddenWorkflows(env).has('visuels_manquants')) {
       return routeVisuels(request, env, url);
+    }
+
+    if (url.pathname === '/relais-github' && !hiddenWorkflows(env).has('relais_github')) {
+      return routeRelais(request, env);
     }
 
     if (url.pathname !== '/') {

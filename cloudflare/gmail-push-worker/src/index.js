@@ -54,6 +54,10 @@
  *  - s'il ne répond pas 2xx sous DELAI_REPONSE_RELAIS_MS, on bascule ;
  *  - le garde-fou anti-blocage (alarme) relance toujours sur GitHub : si un
  *    cycle confié au téléphone ne s'est jamais terminé, on ne le lui redonne pas.
+ * La carte « Relais GitHub » du worker wf suspend ce secours quand le téléphone
+ * ne répond pas (état gardé par le Debounce) : aut_prep est alors reporté au
+ * prochain battement du téléphone, ou à la réactivation. Un échec signalé par
+ * le téléphone (/secours…) est toujours repassé à GitHub.
  *
  * Déclencheurs planifiés (wrangler.toml) : anticipation du matin, routine
  * du soir et cumul de la semaine (PLANNING, directement sur le téléphone,
@@ -142,6 +146,15 @@ async function tacheFinie(env, id) {
   return false;
 }
 
+/** Secours GitHub suspendu depuis la carte « Relais GitHub » ? En cas de doute, non. */
+async function relaisSuspendu(env) {
+  try {
+    return (await (await debounce(env).fetch('https://debounce/relais')).json()).suspendu === true;
+  } catch {
+    return false;
+  }
+}
+
 const surveillee = (nom) => PLANNING.some((t) => t.nom === nom && t.surveiller);
 
 /** Vrai si la tâche n'a pas déjà été lancée par l'autre déclencheur (planning ou cronjob).
@@ -180,6 +193,10 @@ async function lancerPlanifiee(env, nom, instant) {
     }
     if (etat === 'accepte' || etat === 'refuse') break;
     if (etat === 'incertain') essais = 8;
+  }
+  if (etat !== 'refuse' && await relaisSuspendu(env)) {
+    console.log(`${nom} (planning) : téléphone muet, relais GitHub suspendu → non repris`);
+    return;
   }
   for (let essai = 0; essai < 5; essai++) {
     if (essai) await pause(3 * PAUSE_ESSAIS_MS);
@@ -251,8 +268,10 @@ async function lancer(env, fichier, inputs) {
  * Lance un run aut_prep : d'abord sur le téléphone s'il est configuré et
  * vivant, sinon (ou s'il ne répond pas) sur GitHub Actions.
  * Renvoie { ok, executant } où executant vaut 'telephone' ou 'github'.
+ * Relais GitHub suspendu et téléphone muet : { ok: true, reporte: true }, rien
+ * n'est lancé et l'appelant doit reporter le run (Debounce.reporter).
  */
-async function declencher(env, inputs, battement) {
+async function declencher(env, inputs, { battement, suspendu }) {
   const vivant = battement && (Date.now() - battement) < DELAI_BATTEMENT_MS;
   if (env.TELEPHONE && (vivant || !SECOURS_GITHUB)) {
     try {
@@ -279,7 +298,18 @@ async function declencher(env, inputs, battement) {
   } else if (env.TELEPHONE) {
     console.log('téléphone sans battement récent → GitHub');
   }
+  if (env.TELEPHONE && suspendu) {
+    console.log('relais GitHub suspendu : run reporté au retour du téléphone');
+    return { ok: true, executant: 'aucun, relais GitHub suspendu', reporte: true };
+  }
   return { ok: await lancer(env, 'auto_prepa.yml', inputs), executant: 'github' };
+}
+
+/** declencher() depuis le worker : un run reporté est mémorisé par le Debounce. */
+async function declencherOuReporter(env, inputs, decision) {
+  const resultat = await declencher(env, inputs, decision);
+  if (resultat.reporte) await debounce(env).fetch('https://debounce/reporter', { method: 'POST' });
+  return resultat;
 }
 
 /** Comparaison à temps constant (le jeton est le seul contrôle d'accès). */
@@ -303,12 +333,14 @@ export class Debounce {
   }
 
   async etat() {
-    const [lastHistoryId, inFlight, pending, startedAt, battement] = await Promise.all([
+    const [lastHistoryId, inFlight, pending, startedAt, battement, suspendu, reporte] = await Promise.all([
       this.ctx.storage.get('lastHistoryId'),
       this.ctx.storage.get('inFlight'),
       this.ctx.storage.get('pending'),
       this.ctx.storage.get('startedAt'),
       this.ctx.storage.get('battement'),
+      this.ctx.storage.get('suspendu'),
+      this.ctx.storage.get('reporte'),
     ]);
     return {
       lastHistoryId: lastHistoryId ?? null,
@@ -316,12 +348,14 @@ export class Debounce {
       pending: pending ?? false,
       startedAt: startedAt ?? 0,
       battement: battement ?? 0,
+      suspendu: suspendu ?? false,   // secours GitHub suspendu (carte du worker wf)
+      reporte: reporte ?? false,     // run à lancer au retour du téléphone
     };
   }
 
   /** Démarre (ou relance) un cycle "run en cours" et arme le garde-fou actif. */
   async demarrer(now) {
-    await this.ctx.storage.put({ inFlight: true, pending: false, startedAt: now });
+    await this.ctx.storage.put({ inFlight: true, pending: false, reporte: false, startedAt: now });
     await this.ctx.storage.setAlarm(now + DELAI_BLOCAGE_MS);
   }
 
@@ -329,6 +363,12 @@ export class Debounce {
   async arreter() {
     await this.ctx.storage.put('inFlight', false);
     await this.ctx.storage.deleteAlarm();
+  }
+
+  /** Run non lancé (téléphone muet, relais GitHub suspendu) : à reprendre plus tard. */
+  async reporter() {
+    await this.ctx.storage.put({ pending: false, reporte: true });
+    await this.arreter();
   }
 
   async fetch(request) {
@@ -350,7 +390,7 @@ export class Debounce {
       }
 
       await this.demarrer(now);
-      return Response.json({ action: 'lancer', battement: e.battement });
+      return Response.json({ action: 'lancer', battement: e.battement, suspendu: e.suspendu });
     }
 
     if (url.pathname === '/prendre') {
@@ -366,7 +406,32 @@ export class Debounce {
 
     if (url.pathname === '/battement') {
       await this.ctx.storage.put('battement', now);
+      if (e.reporte && !e.inFlight) {
+        await this.demarrer(now);
+        return Response.json({ action: 'relancer', battement: now, suspendu: e.suspendu });
+      }
       return Response.json({ action: 'ok' });
+    }
+
+    if (url.pathname === '/reporter') {
+      await this.reporter();
+      return Response.json({ action: 'ok' });
+    }
+
+    // Carte « Relais GitHub » (worker wf) : GET = état, POST { suspendu } = réglage.
+    if (url.pathname === '/relais') {
+      if (request.method !== 'POST') return Response.json({ suspendu: e.suspendu });
+      const suspendu = (await request.json()).suspendu === true;
+      await this.ctx.storage.put('suspendu', suspendu);
+      console.log(`relais GitHub ${suspendu ? 'suspendu' : 'actif'}`);
+      if (!suspendu && e.reporte && !e.inFlight) {
+        await this.demarrer(now);
+        const { ok } = await declencher(this.env, {
+          force: 'true', source: 'gmail-relance', trace: 'relais GitHub réactivé : run reporté',
+        }, { battement: e.battement, suspendu }).catch(() => ({ ok: false }));
+        if (!ok) await this.reporter();
+      }
+      return Response.json({ suspendu });
     }
 
     if (url.pathname === '/termine') {
@@ -376,7 +441,7 @@ export class Debounce {
       }
       if (e.pending) {
         await this.demarrer(now);
-        return Response.json({ action: 'relancer', battement: e.battement });
+        return Response.json({ action: 'relancer', battement: e.battement, suspendu: e.suspendu });
       }
       await this.arreter();
       return Response.json({ action: 'rien' });
@@ -402,8 +467,8 @@ export class Debounce {
         force: 'true', source: 'gmail-alarme',
         trace: 'garde-fou anti-blocage (20 min) : relance automatique sans notification',
       };
-      if (SECOURS_GITHUB) await lancer(this.env, 'auto_prepa.yml', inputs);
-      else await declencher(this.env, inputs, e.battement);
+      if (SECOURS_GITHUB && !e.suspendu) await lancer(this.env, 'auto_prepa.yml', inputs);
+      else if ((await declencher(this.env, inputs, e)).reporte) await this.reporter();
     } else if (e.inFlight) {
       console.log('garde-fou (alarme) : cycle périmé sans rien en attente → état remis à zéro');
       await this.arreter();
@@ -439,7 +504,7 @@ query($compte: String!, $debut: Time!, $fin: Time!) {
 const TAILLE_MAX_VISUEL = 2 * 1024 * 1024; // un visuel de 400 px fait 100 à 200 Ko
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (!memeJeton(url.searchParams.get('token') || '', env.PUBSUB_TOKEN || '')) {
       return new Response('Forbidden', { status: 403 });
@@ -482,11 +547,11 @@ export default {
       // affichées par le run pour découper le délai de notification.
       const publie = corps.message.publishTime || corps.message.publish_time || '?';
       const recu = new Date().toISOString();
-      const { ok, executant } = await declencher(env, {
+      const { ok, executant, reporte } = await declencherOuReporter(env, {
         force: 'true', source: 'gmail',
         trace: `publiée ${publie.slice(11, 23)} | reçue par le worker ${recu.slice(11, 23)}`,
-      }, decision.battement);
-      console.log(`${trace} → ${ok ? `run lancé (${executant})` : 'échec du lancement'}`);
+      }, decision);
+      console.log(`${trace} → ${reporte ? 'run reporté' : ok ? `run lancé (${executant})` : 'échec du lancement'}`);
       return new Response(null, { status: ok ? 204 : 502 });
     }
 
@@ -505,10 +570,10 @@ export default {
       })).json();
 
       if (decision.action === 'relancer') {
-        const { ok, executant } = await declencher(env, {
+        const { ok, executant } = await declencherOuReporter(env, {
           force: 'true', source: 'gmail-relance',
           trace: 'notification(s) reçue(s) pendant le run précédent',
-        }, decision.battement);
+        }, decision);
         console.log(`fin de run (historyId ${historyId ?? '?'}) → relance : ${ok ? `ok (${executant})` : 'échec'}`);
         return new Response(null, { status: ok ? 204 : 502 });
       }
@@ -577,7 +642,7 @@ export default {
         }
         const etat = await confierTache(env, nom, corps.inputs || {}, String(corps.id || ''));
         console.log(`${nom} proposé au téléphone : ${etat}`);
-        return Response.json({ etat });
+        return Response.json({ etat, suspendu: await relaisSuspendu(env) });
       }
       // Tâche échouée ou interrompue sur le téléphone. secours = true : le
       // workflow l'exécute sans la proposer de nouveau au téléphone.
@@ -589,7 +654,13 @@ export default {
     // Battement du téléphone (une fois par minute) : prouve qu'il est en service.
     if (url.pathname === '/battement') {
       if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
-      await debounce(env).fetch('https://debounce/battement', { method: 'POST' });
+      const decision = await (await debounce(env).fetch('https://debounce/battement', { method: 'POST' })).json();
+      if (decision.action === 'relancer') {
+        console.log('téléphone de retour → run reporté lancé');
+        ctx.waitUntil(declencherOuReporter(env, {
+          force: 'true', source: 'gmail-relance', trace: 'téléphone de retour : run reporté',
+        }, decision));
+      }
       return new Response(null, { status: 204 });
     }
 
