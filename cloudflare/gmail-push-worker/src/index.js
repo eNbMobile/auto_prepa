@@ -86,7 +86,7 @@ const SECOURS_GITHUB = true;
 // nom que leur workflow GitHub.
 const TACHES = new Set([
   'routine_soir', 'ajouter_nomenclature', 'calculer_stocks_insuffisants',
-  'cumul_ventes_semaine', 'manquants', 'anticipation_commandes',
+  'cumul_ventes_semaine', 'manquants', 'anticipation_commandes', 'collecte_ean',
 ]);
 
 // Tâches lancées à heure fixe, heure de Paris (jours : 0 = dimanche).
@@ -98,6 +98,7 @@ const PLANNING = [
   { nom: 'anticipation_commandes', jours: [1, 2, 3, 4, 5], heure: 5, surveiller: true },
   { nom: 'anticipation_commandes', jours: [6], heure: 4, surveiller: true },
   { nom: 'routine_soir', jours: [1, 2, 3, 4, 5, 6], heure: 21 },
+  { nom: 'collecte_ean', jours: [0, 1, 2, 3, 4, 5, 6], heure: 22 },
   { nom: 'cumul_ventes_semaine', jours: [0], heure: 23 },
 ];
 const PAUSE_ESSAIS_MS = 10 * 1000;

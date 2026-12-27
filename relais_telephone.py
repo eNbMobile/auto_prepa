@@ -931,6 +931,7 @@ TACHES = {
     "calculer_stocks_insuffisants": 20 * 60,
     "cumul_ventes_semaine": 20 * 60,
     "manquants": 10 * 60,
+    "collecte_ean": 40 * 60,
     "anticipation_commandes": 9 * 60,   # moins que la surveillance du worker (10 min)
 }
 DOSSIER_TACHES = os.path.join(DOSSIER_ETAT, "taches")
@@ -999,6 +1000,7 @@ def inputs_tache(nom, demande):
             "dates": r"(\d{2}/\d{2}/\d{4}[\s,;]*)*", "j1": r"[^'\\]{0,200}", "seuil": r"\d{0,3}"},
         "cumul_ventes_semaine": {"date": r"(\d{2}/\d{2}/\d{4})?"},
         "manquants": {},
+        "collecte_ean": {},
         "anticipation_commandes": {"date": r"(\d{2}/\d{2}/\d{4})?"},
     }[nom]
     inputs = {cle: _texte(demande.get(cle)) for cle in motifs}
@@ -1029,6 +1031,7 @@ def etapes_tache(nom, inputs):
             "--j1", inputs["j1"] or "j1.xlsx", "--seuil", inputs["seuil"] or "2"],
         "cumul_ventes_semaine": lambda: ["cumul_ventes_semaine.py", *date],
         "manquants": lambda: ["manquants.py"],
+        "collecte_ean": lambda: ["collecte_ean.py"],
     }[nom]()])]
 
 

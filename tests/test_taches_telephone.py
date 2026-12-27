@@ -214,6 +214,7 @@ def test_reprises_espacees(env):
     ("cumul_ventes_semaine", {"date": "20/12/2026"},
      ("cumul_ventes_semaine.py", "['--date', '20/12/2026']")),
     ("manquants", {"secours": False}, ("manquants.py", "[]")),
+    ("collecte_ean", {}, ("collecte_ean.py", "[]")),
     ("anticipation_commandes", {"date": "28/12/2026"},
      ("anticipation_commandes.py", "['--date', '28/12/2026']")),
 ])
