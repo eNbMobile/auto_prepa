@@ -10,9 +10,16 @@ enabled = true
 
 [vars]
 # Cartes / workflows retirés de cette page (clés de WORKFLOWS, séparées par des virgules).
-MASQUER = "generer_ventes,visuels_manquants"
+MASQUER = "generer_ventes,visuels_manquants,relais_github"
 # Pas de lien "Voir tous les runs sur GitHub Actions" en bas de page.
 SANS_LIEN_RUNS = "1"
+
+# Suspension du relais GitHub (carte « Relais GitHub » de wf) : état gardé par
+# le Durable Object du worker gmailpush.
+[[durable_objects.bindings]]
+name = "DEBOUNCE"
+class_name = "Debounce"
+script_name = "gmailpush"
 
 # Secret à définir après le déploiement (ne jamais le mettre ici en clair) :
 #   wrangler secret put GH_TOKEN

@@ -73,6 +73,9 @@ chaque run au téléphone avant GitHub :
 - **GitHub reste le secours** : pas de battement depuis 3 min, pas de réponse
   2xx sous 5 s, ou cycle resté bloqué 20 min (alarme) → `workflow_dispatch`
   comme avant.
+- **secours suspendu** (carte « Relais GitHub » de la page `wf`) : téléphone
+  muet, rien n'est lancé sur GitHub ; aut_prep reprend au premier battement du
+  téléphone ou à la réactivation, les tâches du planning ne sont pas rattrapées.
 
 Les workflows que le téléphone sait exécuter (`routine_soir`,
 `ajouter_nomenclature`, `calculer_stocks_insuffisants`, `cumul_ventes_semaine`,

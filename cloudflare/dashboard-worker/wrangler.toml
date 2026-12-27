@@ -12,5 +12,12 @@ enabled = true
 binding = "VISUELS"
 bucket_name = "visuels"
 
+# Suspension du relais GitHub (carte « Relais GitHub » de wf) : état gardé par
+# le Durable Object du worker gmailpush.
+[[durable_objects.bindings]]
+name = "DEBOUNCE"
+class_name = "Debounce"
+script_name = "gmailpush"
+
 # Secret à définir après le déploiement (ne jamais le mettre ici en clair) :
 #   wrangler secret put GH_TOKEN
