@@ -20,6 +20,12 @@
 - **Réponses concises** : quand un workflow envoie déjà son résultat (mail, PDF, Drive), ne pas le récupérer ni le recopier dans la conversation ; dire seulement que c'est fait et où le trouver, en quelques lignes. Pas de résultat détaillé (tableau, liste brute) sauf demande explicite.
 - **Les envois passent en premier** : les mails (anticipation, alertes) passent avant les tâches secondaires (archivage…), qui ne doivent jamais les retarder ni les bloquer.
 
+## Destinataires des mails
+
+- **Technique → adresse personnelle de l'utilisateur** (Hotmail), jamais celle de l'entreprise : tests, modifications de tests, alertes de téléphone absent ou muet.
+- **Opérationnel → destinataires habituels** (`email_destinataire`, `email_destinataire_2` de `config.json`), sans changement : tous les résultats des workflows (anticipation, contrôle de stocks, ruptures, différences…).
+- Le dépôt est public : ne jamais écrire l'adresse personnelle en clair dans le code, ce fichier ou les logs (elle est dans la mémoire de Claude).
+
 ## Journaux (logs)
 
 - **Tout ce qui se passe sur le téléphone ou sur GitHub doit être enregistré dans les logs**, quelle que soit l'information et quel que soit le workflow : début, fin, étapes, résultats, erreurs, incidents, reprises par GitHub.
