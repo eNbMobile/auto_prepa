@@ -12,6 +12,7 @@ Un problème de journal n'a jamais d'effet sur l'étape. Les valeurs que GitHub
 masque (secrets, ::add-mask::) sont masquées ici aussi. aut_prep tient déjà son
 propre journal (journal_runs.py, Archives/logs_BDC).
 """
+import importlib
 import json
 import os
 import re
@@ -111,12 +112,16 @@ def executer(script):
 
 
 def _bibliotheque_google():
-    """Absente des jobs qui n'installent pas requirements.txt."""
+    """Absente des jobs qui n'installent pas requirements.txt : installée dans
+    un dossier à part, prioritaire sur les paquets du système."""
     try:
         import googleapiclient  # noqa: F401
     except ImportError:
-        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--break-system-packages",
+        dossier = _fichier("journal_bibliotheques")
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--target", dossier,
                         "google-api-python-client", "google-auth"], check=True)
+        sys.path.insert(0, dossier)
+        importlib.invalidate_caches()
 
 
 def deposer():
