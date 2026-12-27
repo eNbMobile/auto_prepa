@@ -70,12 +70,23 @@ chaque run au téléphone avant GitHub :
   (en-tête `Authorization: Bearer <TELEPHONE_TOKEN>`, corps = paramètres du
   workflow_dispatch) ; il répond 2xx aussitôt, traite en tâche de fond et
   signale sa fin par `/termine`, comme le workflow ;
-- **GitHub reste le secours** : pas de battement depuis 3 min, pas de réponse
-  2xx sous 5 s, ou cycle resté bloqué 20 min (alarme) → `workflow_dispatch`
-  comme avant.
+- **GitHub reste le secours** quand le téléphone est muet (pas de battement
+  depuis 3 min ou pas de réponse 2xx sous 5 s), après une attente qui dépend de
+  la tâche (`DELAIS` de `src/index.js`) :
+
+  | Tâche | GitHub | Mail |
+  | --- | --- | --- |
+  | aut_prep | 15 min | 1 min |
+  | anticipation | tout de suite | non |
+  | Contrôle Stocks, Calculer Stocks Insuffisants | tout de suite | tout de suite |
+  | toutes les autres | 1 h | 1 min |
+
+  Pendant l'attente, la demande est rendue au téléphone à son premier battement.
+  Le mail est envoyé par `alerte_telephone.yml`. Un cycle aut_prep pris par le
+  téléphone mais resté bloqué 20 min part toujours sur GitHub ;
 - **secours suspendu** (carte « Relais GitHub » de la page `wf`) : téléphone
-  muet, rien n'est lancé sur GitHub ; aut_prep reprend au premier battement du
-  téléphone ou à la réactivation, les tâches du planning ne sont pas rattrapées.
+  muet, rien n'est lancé sur GitHub et aucun mail ; aut_prep reprend au premier
+  battement du téléphone ou à la réactivation, le reste n'est pas rattrapé.
 
 Les workflows que le téléphone sait exécuter (`routine_soir`,
 `ajouter_nomenclature`, `calculer_stocks_insuffisants`, `cumul_ventes_semaine`,
