@@ -909,7 +909,7 @@ def _get_drive_service():
             creds.refresh(Request())
         return build("drive", "v3", credentials=creds)
     except Exception as e:
-        print(f"  Drive inaccessible : {e}")
+        print(f"  Drive inaccessible : {type(e).__name__}")
         return None
 
 
@@ -1712,7 +1712,7 @@ def _charger_config():
         EMAIL_COPIE_STOCK        = cfg["email_destinataire_2"]
         DRIVE_BONS_FOLDER_ID     = str(cfg.get("drive_bons_folder_id", "") or "").strip()
     except Exception as e:
-        print(f"ERREUR chargement config Drive : {e}")
+        print(f"ERREUR chargement config Drive : {type(e).__name__}")
         sys.exit(1)
 
 

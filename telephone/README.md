@@ -71,7 +71,7 @@ avant son envoi, `controle_stocks.yml` prend le relais sur GitHub.
 **Anticipation Commandes, Routine du soir, Ajouter nomenclature, Calculer Stocks
 Insuffisants, Cumul Ventes Semaine et Manquants** s'exécutent aussi sur le téléphone (files
 `~/.auto_prepa/taches/<nom>/`). L'anticipation (lundi à vendredi 5 h 59, samedi
-4 h 59), la routine du soir (lundi à samedi, 21 h) et le cumul de la semaine (dimanche, 23 h) sont lancés directement par le planning du
+4 h 59), la routine du soir (lundi à samedi, 21 h), la collecte des EAN (`collecte_ean`, chaque jour, 22 h) et le cumul de la semaine (dimanche, 23 h) sont lancés directement par le planning du
 worker `gmailpush` (`PLANNING`), sans run GitHub ; GitHub ne les exécute que si le
 téléphone ne répond pas. Pour l'anticipation, le worker vérifie en plus que le
 téléphone va au bout (`GET /etat/<demande>`), sinon GitHub l'envoie. Lancé à la main sur GitHub, le workflow propose d'abord la tâche au téléphone
