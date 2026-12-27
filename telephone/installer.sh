@@ -2,7 +2,8 @@
 # Installation du relais aut_prep sur le téléphone (Termux, depuis F-Droid).
 # À lancer une fois (télécharger PUIS exécuter : avec « curl | bash », pkg
 # lit l'entrée standard et avale la suite du script) :
-#   curl -fsSLO https://raw.githubusercontent.com/eNbMobile/auto_prepa/main/telephone/installer.sh && bash installer.sh
+#   export GH_PAT='le jeton GitHub'
+#   curl -fsSLO -H "Authorization: Bearer $GH_PAT" https://raw.githubusercontent.com/eNbMobile/auto_prepa/main/telephone/installer.sh && bash installer.sh
 # Relançable sans risque (met à jour ce qui est déjà installé).
 set -e
 
@@ -17,10 +18,16 @@ pkg install -y python git poppler cloudflared termux-api python-pillow python-cr
   clang make libjpeg-turbo freetype </dev/null
 
 echo "2/5 Code du dépôt"
+# Jeton donné à git seulement si GitHub le demande (dépôt privé). Même texte
+# dans relais_telephone.py (AUTH_GIT).
+AUTH_GIT='!f() { [ "$1" = get ] || return 0; [ -n "$GH_PAT" ] || . ~/.auto_prepa.env; echo username=x-access-token; echo "password=$GH_PAT"; }; f'
 if [ -d ~/auto_prepa/.git ]; then
+  git -C ~/auto_prepa config credential.https://github.com.helper "$AUTH_GIT"
   git -C ~/auto_prepa pull --ff-only
 else
-  git clone https://github.com/eNbMobile/auto_prepa.git ~/auto_prepa
+  # -c : réglage gardé dans le dépôt cloné, pour les git pull suivants.
+  git clone -c credential.https://github.com.helper="$AUTH_GIT" \
+    https://github.com/eNbMobile/auto_prepa.git ~/auto_prepa
 fi
 
 echo "3/5 Dépendances Python"

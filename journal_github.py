@@ -1,27 +1,36 @@
 #!/usr/bin/env python3
-"""Journal Drive d'un run GitHub Actions terminé (journal_workflows.yml).
+"""Journal Drive des runs GitHub Actions terminés (journal_workflows.yml).
 
-Reprend le log complet du run (toutes les étapes, réussies ou non) et l'ajoute
-à Archives/logs_WF/<workflow>/logs_<workflow>_AAAA-MM-JJ.txt, à l'heure de
+Une fois par jour, prend tous les runs terminés depuis le dernier passage
+réussi, quel que soit leur workflow. Le log complet de chaque run (toutes les
+étapes, réussies ou non) est ajouté à Archives/logs_WF/<workflow>/logs_<workflow>_AAAA-MM-JJ.txt, à l'heure de
 Paris. Seul l'habillage de GitHub est retiré : code et variables de chaque
 étape (repliés dans le log), progression de git et de pip.
 
-Usage : journal_github.py RUN.json JOBS.json [LOGS.zip]
-        (réponses de l'API GitHub : le run, ses jobs, son archive de logs)
+Un passage en échec est repris en entier par le suivant : les runs déjà
+déposés sont reconnus par journal_runs et ne sont pas écrits deux fois.
+
+Variables : GH_TOKEN, GITHUB_REPOSITORY, GITHUB_RUN_ID, GOOGLE_TOKEN_JSON,
+            DRIVE_CONFIG_FOLDER_ID.
 """
+import io
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import zipfile
-from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import journal_runs
 
 ESSAIS = 3
 PAUSE_S = 60
+WORKFLOW = "journal_workflows.yml"
+MARGE = timedelta(days=2)      # run créé avant le passage précédent, terminé après
 _TZ = ZoneInfo("Europe/Paris")
 _RE_LIGNE = re.compile(r"^\ufeff?(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?Z ?(.*)$")
 _RE_ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -82,27 +91,99 @@ def construire(run, jobs, archive=None):
     return "".join(f"{h} | GH | {t}\n" for h, t in sortie)
 
 
-def main():
-    with open(sys.argv[1], encoding="utf-8") as f:
-        run = json.load(f)
-    with open(sys.argv[2], encoding="utf-8") as f:
-        jobs = json.load(f)["jobs"]
-    archive = sys.argv[3] if len(sys.argv) > 3 and zipfile.is_zipfile(sys.argv[3]) else None
+def api(chemin):
+    """Réponse brute de l'API GitHub, avec deux nouveaux essais."""
+    for essai in range(3):
+        if essai:
+            time.sleep(5 * essai)
+        r = subprocess.run(["gh", "api", chemin], capture_output=True)
+        if r.returncode == 0:
+            return r.stdout
+    raise RuntimeError("API GitHub en échec")
+
+
+def _date(texte):
+    return datetime.fromisoformat(texte.replace("Z", "+00:00"))
+
+
+def runs_termines(depot, debut, fin):
+    """Runs (hors journal) dont la dernière mise à jour est après debut, créés
+    avant fin. Recherche jour par jour : GitHub rend 1 000 runs au plus."""
+    runs, jour = {}, debut - MARGE
+    while jour < fin:
+        suivant = min(jour + timedelta(days=1), fin)
+        page = 1
+        while True:
+            lot = json.loads(api(
+                f"repos/{depot}/actions/runs?per_page=100&page={page}"
+                f"&created={jour:%Y-%m-%dT%H:%M:%SZ}..{suivant:%Y-%m-%dT%H:%M:%SZ}"))["workflow_runs"]
+            for run in lot:
+                if (run["status"] == "completed" and _date(run["updated_at"]) >= debut
+                        and os.path.basename(run["path"].split("@")[0]) != WORKFLOW):
+                    runs[run["id"]] = run
+            if len(lot) < 100:
+                break
+            page += 1
+        jour = suivant
+    return list(runs.values())
+
+
+def bloc_du_run(depot, run, debut, fin):
+    """(workflow, bloc) du run, ou None s'il ne s'est pas terminé dans
+    [debut, fin[ (updated_at change aussi longtemps après la fin du run)."""
+    base = f"repos/{depot}/actions/runs/{run['id']}"
+    jobs = json.loads(api(f"{base}/jobs?per_page=100"))["jobs"]
+    termine = max([_date(j["completed_at"]) for j in jobs if j.get("completed_at")]
+                  or [_date(run["updated_at"])])
+    if not debut <= termine < fin:
+        return None
+    try:
+        archive = io.BytesIO(api(f"{base}/logs"))
+        archive = archive if zipfile.is_zipfile(archive) else None
+    except RuntimeError:
+        archive = None         # run annulé avant de démarrer
     workflow = os.path.basename(run["path"].split("@")[0]).rsplit(".", 1)[0]
-    bloc = construire(run, jobs, archive)
+    return workflow, construire(run, jobs, archive)
+
+
+def deposer(workflow, blocs):
     for essai in range(ESSAIS):
         if essai:
             time.sleep(PAUSE_S)
         try:
             if journal_runs.deposer_wf(journal_runs.service_drive(),
-                                       os.environ["DRIVE_CONFIG_FOLDER_ID"], workflow, [bloc]):
-                break
+                                       os.environ["DRIVE_CONFIG_FOLDER_ID"], workflow, blocs):
+                return True
             print("Dépôt non confirmé sur Drive.")
         except Exception as e:
             print(f"Dépôt impossible sur Drive ({type(e).__name__}).")
-    else:
-        sys.exit("Journal du run non déposé.")
-    print(f"{workflow} : {bloc.count(chr(10))} lignes ajoutées à Archives/logs_WF/{workflow}/.")
+    return False
+
+
+def main():
+    depot = os.environ["GITHUB_REPOSITORY"]
+    # Bornes : création du dernier passage réussi → création de celui-ci.
+    fin = _date(json.loads(api(f"repos/{depot}/actions/runs/{os.environ['GITHUB_RUN_ID']}"))["created_at"])
+    precedents = json.loads(api(
+        f"repos/{depot}/actions/workflows/{WORKFLOW}/runs?status=success&per_page=1"))["workflow_runs"]
+    debut = _date(precedents[0]["created_at"]) if precedents else fin - timedelta(days=1)
+
+    runs = runs_termines(depot, debut, fin)
+    with ThreadPoolExecutor(8) as pool:
+        resultats = [r for r in pool.map(lambda r: bloc_du_run(depot, r, debut, fin), runs) if r]
+    groupes = {}
+    for workflow, bloc in sorted(resultats, key=lambda r: r[1][:19]):
+        groupes.setdefault((workflow, bloc[:10]), []).append(bloc)
+    echecs = 0
+    for (workflow, jour), blocs in groupes.items():
+        if deposer(workflow, blocs):
+            print(f"{workflow} ({jour}) : {len(blocs)} run(s) ajouté(s) à Archives/logs_WF/{workflow}/.")
+        else:
+            echecs += 1
+            print(f"{workflow} ({jour}) : journal non déposé.")
+    print(f"{len(resultats)} run(s) terminé(s) depuis le dernier passage.")
+    if echecs:
+        sys.exit("Journal incomplet : repris au prochain passage.")
 
 
 if __name__ == "__main__":

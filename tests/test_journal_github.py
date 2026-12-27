@@ -1,25 +1,76 @@
-import glob
 import io
 import json
-import os
 import re
 import zipfile
 
-import yaml
+import pytest
 
 import confier_telephone
 import journal_github as jg
 
-DOSSIER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".github", "workflows")
+
+def _run(id, cree, maj, chemin="manquants.yml", statut="completed"):
+    return {"id": id, "event": "schedule", "created_at": cree, "updated_at": maj, "status": statut,
+            "conclusion": "success", "path": f".github/workflows/{chemin}"}
 
 
-def test_tous_les_workflows_sont_journalises():
-    noms = {}
-    for chemin in glob.glob(os.path.join(DOSSIER, "*.yml")):
-        with open(chemin, encoding="utf-8") as f:
-            noms[os.path.basename(chemin)] = yaml.safe_load(f)
-    journal = noms.pop("journal_workflows.yml")
-    assert set(journal[True]["workflow_run"]["workflows"]) == {w["name"] for w in noms.values()}
+def _passage(monkeypatch, runs, fins, depose=True):
+    """Un passage du 26 à 22 h, le précédent réussi datant du 25 à 22 h."""
+    def api(chemin):
+        if chemin.endswith("/logs"):
+            raise RuntimeError
+        if "/jobs?" in chemin:
+            numero = int(chemin.split("/runs/")[1].split("/")[0])
+            return json.dumps({"jobs": [{"name": "j", "conclusion": "success",
+                                         "completed_at": fins[numero]}]})
+        if "/workflows/" in chemin:
+            return json.dumps({"workflow_runs": [{"created_at": "2026-12-25T22:00:00Z"}]})
+        if "created=" in chemin:
+            page = int(re.search(r"&page=(\d+)", chemin).group(1))
+            de, a = chemin.split("created=")[1].split("..")
+            lot = [r for r in runs if de <= r["created_at"] <= a]
+            return json.dumps({"workflow_runs": lot[(page - 1) * 100:page * 100]})
+        return json.dumps({"created_at": "2026-12-26T22:00:00Z"})
+    deposes = []
+    monkeypatch.setattr(jg, "api", api)
+    monkeypatch.setattr(jg, "PAUSE_S", 0)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "a/b")
+    monkeypatch.setenv("GITHUB_RUN_ID", "99")
+    monkeypatch.setenv("DRIVE_CONFIG_FOLDER_ID", "d")
+    monkeypatch.setattr(jg.journal_runs, "service_drive", lambda: None)
+    monkeypatch.setattr(jg.journal_runs, "deposer_wf",
+                        lambda svc, dossier, nom, blocs: deposes.append((nom, blocs)) or depose)
+    jg.main()
+    return {(nom, b[:10]): [int(re.search(r"début du run (\d+)", x).group(1)) for x in b_]
+            for nom, b_ in deposes for b in b_[:1]}
+
+
+def test_runs_termines_depuis_le_dernier_passage(monkeypatch):
+    runs = [
+        _run(1, "2026-12-25T21:50:00Z", "2026-12-25T21:55:00Z"),                      # passage précédent
+        _run(2, "2026-12-25T21:59:00Z", "2026-12-25T22:05:00Z"),                      # à cheval
+        _run(3, "2026-12-26T08:00:00Z", "2026-12-26T08:01:00Z"),
+        _run(4, "2026-12-26T09:00:00Z", "2026-12-26T09:01:00Z", "auto_prepa.yml"),
+        _run(5, "2026-12-26T21:59:00Z", "2026-12-26T22:01:00Z"),                      # passage suivant
+        _run(6, "2026-12-26T21:59:30Z", "2026-12-26T21:59:30Z", statut="in_progress"),
+        _run(7, "2026-12-26T10:00:00Z", "2026-12-26T10:01:00Z", "journal_workflows.yml"),
+        _run(8, "2026-12-24T10:00:00Z", "2026-12-26T12:00:00Z"),                      # modifié après coup
+    ]
+    fins = {r["id"]: r["updated_at"] for r in runs} | {8: "2026-12-24T10:01:00Z"}
+    assert _passage(monkeypatch, runs, fins) == {
+        ("manquants", "2026-12-25"): [2], ("manquants", "2026-12-26"): [3], ("auto_prepa", "2026-12-26"): [4]}
+
+
+def test_plus_de_cent_runs(monkeypatch):
+    runs = [_run(i, "2026-12-26T08:00:00Z", "2026-12-26T08:01:00Z") for i in range(1, 251)]
+    recus = _passage(monkeypatch, runs, {r["id"]: r["updated_at"] for r in runs})
+    assert sorted(recus[("manquants", "2026-12-26")]) == list(range(1, 251))
+
+
+def test_depot_en_echec_signale(monkeypatch):
+    runs = [_run(1, "2026-12-26T08:00:00Z", "2026-12-26T08:01:00Z")]
+    with pytest.raises(SystemExit):
+        _passage(monkeypatch, runs, {1: "2026-12-26T08:01:00Z"}, depose=False)
 
 
 def test_log_complet_sans_l_habillage():

@@ -24,7 +24,7 @@
 
 - **Tout ce qui se passe sur le téléphone ou sur GitHub doit être enregistré dans les logs**, quelle que soit l'information et quel que soit le workflow : début, fin, étapes, résultats, erreurs, incidents, reprises par GitHub.
 - Journaux sur Drive, dans `MobUDrive_Config/Archives/` : `logs_BDC/` pour aut_prep, `logs_WF/<workflow>/` pour tout le reste (un fichier par jour, chaque ligne avec l'heure de Paris et l'exécutant, `Téléphone` ou `GH`).
-- Tout nouveau workflow GitHub s'ajoute à la liste de `journal_workflows.yml` ; toute nouvelle tâche du téléphone écrit par `LogTache` (`relais_telephone.py`) ou `journal_runs.Tampon`.
+- Les runs GitHub sont journalisés une fois par jour par `journal_workflows.yml`, tous workflows confondus (aucune liste à tenir) ; toute nouvelle tâche du téléphone écrit par `LogTache` (`relais_telephone.py`) ou `journal_runs.Tampon`.
 - Les logs publics de GitHub Actions restent sans aucune donnée client (dépôt public).
 
 ## Infrastructure
