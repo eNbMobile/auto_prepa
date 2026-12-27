@@ -38,6 +38,7 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(rt, "ICI", str(tmp_path))
     monkeypatch.setattr(rt, "DOSSIER_LOGS", str(tmp_path / "logs"))
     monkeypatch.setattr(rt, "DOSSIER_TACHES", str(tmp_path / "taches"))
+    monkeypatch.setattr(rt, "EANS_LISTE", str(tmp_path / "eans.txt"))
     monkeypatch.setattr(journal_runs, "DOSSIER_TAMPONS", str(tmp_path / "journaux"))
     monkeypatch.setattr(rt, "mettre_a_jour_code", lambda: None)
     monkeypatch.setattr(rt, "dependances_controle", lambda log: True)
@@ -224,6 +225,21 @@ def test_taches_simples(env, monkeypatch, nom, demande, attendu):
     _, github = _lancer(env, nom, demande)
     assert github[0][:2] == (f"/secours-tache/{nom}", f"{nom}.yml")
     assert github[0][2] == {**rt.inputs_tache(nom, demande), "secours": "true"}
+
+
+def test_collecte_ean_puis_visuels_avec_le_vrai_dossier_et_le_jeton(env, monkeypatch):
+    tmp_path, _ = env
+    monkeypatch.setenv("GMAIL_PUSH_TOKEN", "jeton")
+    (tmp_path / "bootstrap.py").write_text(
+        "import os; open(os.environ['EANS_LISTE'], 'w').write('123' + str(os.environ.get('GMAIL_PUSH_TOKEN')))")
+    (tmp_path / "visuels_coursesu.py").write_text(
+        "import os, sys\nopen('vu.tmp', 'w').write(' '.join([sys.argv[1], open(sys.argv[2]).read(), "
+        "os.environ['HOME'], os.environ['GMAIL_PUSH_TOKEN']]))\nos.replace('vu.tmp', 'vu')")
+    _lancer(env, "collecte_ean")
+    fin = time.time() + 10
+    while not (tmp_path / "vu").exists() and time.time() < fin:
+        time.sleep(0.05)
+    assert (tmp_path / "vu").read_text() == f"--rattraper 123None {os.environ['HOME']} jeton"
 
 
 def test_parametres_transmis_a_github_existent_dans_le_workflow():
