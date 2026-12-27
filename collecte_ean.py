@@ -138,7 +138,10 @@ class Etat:
         lignes = [ligne for ligne in texte.splitlines()
                   if "dont tva" in ligne.lower() or not re.match(r"\s{0,20}\d{1,3}\s{10,}", ligne)]
         ventes, libelles = cs.extraire_ventes_pdf("\n".join(lignes), None)
-        for ean in set(eans) & set(ventes):
+        # Dans l'ordre du bon : à égalité de commandes, la liste garde un ordre stable.
+        for ean in dict.fromkeys(eans):
+            if ean not in ventes:
+                continue
             produit = self.produits.setdefault(ean, ["", 0])
             produit[0] = libelles.get(ean) or produit[0]
             produit[1] += 1
