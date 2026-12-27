@@ -103,6 +103,18 @@ class TestCodeNomenclatureRayon(unittest.TestCase):
             afl.zones_immediates([("123", "POMMES GALA FRANCE", "")], {}, contenu),
             [("123", "POMMES GALA FRANCE", "0200000")])
 
+    def test_zone_immediate_utilise_le_code_general_legumes(self):
+        contenu = "0250000;POMMES DE TERRE;S\n" + self.CONTENU
+        self.assertEqual(
+            afl.zones_immediates([("123", "CAROTTES FRANCE", "")], {}, contenu),
+            [("123", "CAROTTES FRANCE", "0300000")])
+
+    def test_ajout_drive_utilise_le_code_general_legumes(self):
+        cs = FausseCs("0250000;POMMES DE TERRE;S\n" + self.CONTENU)
+        self.assertEqual(
+            afl.ajouter_nomenclatures(cs, [("123", "CAROTTES FRANCE", "legume")]), [])
+        self.assertIn("123;0300000", str(vars(cs)))
+
 
 class TestArbitrer(unittest.TestCase):
     def test_repartition(self):

@@ -145,7 +145,9 @@ PAYS = {
 
 LETTRE_FRUIT  = "R"   # cf. adresses_inconnues.RAYONS_EXCLUS
 LETTRE_LEGUME = "S"
-LIBELLE_FRUITS = "FRUITS"   # code général du rayon dans chemin_prepa_ramasse.csv
+# Libellés des codes généraux des rayons dans chemin_prepa_ramasse.csv
+LIBELLE_FRUITS  = "FRUITS"
+LIBELLE_LEGUMES = "LEGUMES"
 
 
 def _normaliser(texte):
@@ -245,7 +247,7 @@ def zones_immediates(produits, nomenclatures, contenu_chemin_ramasse):
     (R) ou légumes (S) lu dans chemin_prepa_ramasse.csv. Les cas douteux ne
     sont pas retenus (ils restent pour l'arbitrage du soir)."""
     code = {"fruit": code_nomenclature_rayon(contenu_chemin_ramasse, LETTRE_FRUIT, LIBELLE_FRUITS),
-            "legume": code_nomenclature_rayon(contenu_chemin_ramasse, LETTRE_LEGUME)}
+            "legume": code_nomenclature_rayon(contenu_chemin_ramasse, LETTRE_LEGUME, LIBELLE_LEGUMES)}
     zones, vus = [], set()
     for gencod, libelle, _ in produits:
         cle = gencod.lstrip("0").zfill(13) if gencod.isdigit() else gencod
@@ -270,7 +272,7 @@ def ajouter_nomenclatures(cs, ajouts):
         return []
     contenu_chemin = cs._lire_config_drive("chemin_prepa_ramasse.csv") or ""
     code_fruit  = code_nomenclature_rayon(contenu_chemin, LETTRE_FRUIT, LIBELLE_FRUITS)
-    code_legume = code_nomenclature_rayon(contenu_chemin, LETTRE_LEGUME)
+    code_legume = code_nomenclature_rayon(contenu_chemin, LETTRE_LEGUME, LIBELLE_LEGUMES)
 
     a_ecrire, reportes = [], []
     for gencod, libelle, categorie in ajouts:
