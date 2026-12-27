@@ -57,6 +57,16 @@ def test_valeurs_confidentielles_masquees(tmp_path):
     assert not any(v in texte for v in ("Dupont", "abcdefgh", "rafraichi"))
 
 
+def test_masques_courts_tardifs_et_du_job(tmp_path, monkeypatch):
+    _etape(tmp_path, "echo avant Petit\nprintf '::add-mask::Petit\\r\\n'\necho 'fin de ligne\r'\n",
+           GITHUB_TOKEN="ghs_abc", PUSH_RELAY_URL="https://relais.test")
+    _, lignes = _etape(tmp_path, "echo Petit ghs_abc https://relais.test\n")   # sans env : retenus
+    assert [l[2] for l in lignes][-1] == "[j] *** *** ***"
+    assert "[j] fin de ligne" in [l[2] for l in lignes]
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    assert "Petit" not in je.Journal().masquer((tmp_path / "journal.txt").read_text())
+
+
 def test_journal_impossible_sans_effet_sur_l_etape(tmp_path):
     r, _ = _etape(tmp_path, "echo ok\n", RUNNER_TEMP="/inexistant")
     assert (r.returncode, r.stdout) == (0, "ok\n")

@@ -19,11 +19,12 @@ import signal
 import subprocess
 import sys
 
+import confidentiel
 import journal_runs
 
 _RE_ANSI = re.compile(r"\x1b\[[0-9;]*m")
 _RE_BRUIT = re.compile(r"\s*(Collecting |Downloading |Using cached |Requirement already satisfied)")
-_RE_SECRET = re.compile(r"TOKEN|SECRET|JETON|PASSWORD|_PAT$|_KEY$|_ID$")
+_RE_SECRET = re.compile(r"TOKEN|SECRET|JETON|PASSWORD|_PAT$|_KEY$|_ID$|RELAY_URL$")
 ESSAIS = 3
 
 
@@ -40,7 +41,7 @@ def _valeurs(texte):
             valeurs += [v for v in contenu.values() if isinstance(v, str)]
     except ValueError:
         pass
-    return {v for v in valeurs if len(v) >= 6}
+    return {v for v in valeurs if len(v) >= confidentiel.LONGUEUR_MIN}
 
 
 class Journal:
@@ -48,7 +49,8 @@ class Journal:
         self.job = os.environ.get("GITHUB_JOB", "")
         self.masques = set()
         for nom, valeur in os.environ.items():
-            if _RE_SECRET.search(nom) and not nom.startswith(("GITHUB_", "RUNNER_")):
+            if nom == "GITHUB_TOKEN" or (
+                    _RE_SECRET.search(nom) and not nom.startswith(("GITHUB_", "RUNNER_"))):
                 self.masques |= _valeurs(valeur)
         try:
             # Masques demandés par les étapes précédentes du job.
@@ -56,22 +58,30 @@ class Journal:
                 self.masques |= set(json.load(f))
         except (OSError, ValueError):
             pass
+        try:
+            self._garder_masques()      # valables pour toute la suite du job
+        except OSError:
+            pass
 
-    def masquer(self, valeur):
-        self.masques |= _valeurs(valeur)
+    def _garder_masques(self):
         with open(_fichier("journal_masques.json"), "w", encoding="utf-8") as f:
             json.dump(sorted(self.masques), f)
 
+    def masquer(self, texte):
+        for v in sorted(self.masques, key=len, reverse=True):
+            texte = texte.replace(v, "***")
+        return texte
+
     def noter(self, texte):
         try:
-            texte = _RE_ANSI.sub("", texte).split("\r")[-1].rstrip()
+            texte = _RE_ANSI.sub("", texte).rstrip().split("\r")[-1]
             if texte.lstrip().startswith("::add-mask::"):
-                self.masquer(texte.split("::add-mask::", 1)[1].strip())
+                self.masques |= _valeurs(texte.split("::add-mask::", 1)[1].strip())
+                self._garder_masques()
                 return
             if not texte.strip() or _RE_BRUIT.match(texte):
                 return
-            for v in sorted(self.masques, key=len, reverse=True):
-                texte = texte.replace(v, "***")
+            texte = self.masquer(texte)
             with open(_fichier("journal.txt"), "a", encoding="utf-8") as f:
                 f.write(f"{journal_runs._horodatage()} | GH | [{self.job}] {texte}\n")
         except Exception:
@@ -114,7 +124,7 @@ def deposer():
     workflow = os.path.basename(env["GITHUB_WORKFLOW_REF"].split("@")[0]).rsplit(".", 1)[0]
     try:
         with open(_fichier("journal.txt"), encoding="utf-8") as f:
-            lignes = f.read()
+            lignes = Journal().masquer(f.read())   # valeurs affichées avant leur masquage
     except OSError:
         lignes = ""
     maintenant = journal_runs._horodatage()
