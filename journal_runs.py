@@ -3,7 +3,7 @@
 1. Runs d'aut_prep (Archives/logs_BDC), décrits ci-dessous.
 2. Tout le reste (Archives/logs_WF, un dossier par workflow, un fichier par
    jour) : tâches et événements du relais du téléphone (Tampon), et tous les
-   runs GitHub Actions (journal_github.py).
+   runs GitHub Actions (journal_etape.py).
 
 Chaque ligne affichée par aut_prep (stdout et stderr) est horodatée et
 marquée de l'exécutant (GH = GitHub Actions, Téléphone = relais du

@@ -20,6 +20,12 @@ permissions:
   actions: write
   contents: read
 
+# Chaque étape note ce qu'elle affiche ; la dernière étape de chaque job
+# l'ajoute au journal sur Drive (journal_etape.py).
+defaults:
+  run:
+    shell: bash -c "python3 $GITHUB_WORKSPACE/journal_etape.py {0}"
+
 jobs:
   purger:
     runs-on: ubuntu-latest
@@ -45,3 +51,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GH_PAT || github.token }}
         run: gh workflow run purger_runs.yml --repo "${{ github.repository }}"
+
+      - name: Enregistrer le journal sur Drive
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          GOOGLE_TOKEN_JSON:      ${{ secrets.GOOGLE_TOKEN_JSON }}
+          DRIVE_CONFIG_FOLDER_ID: ${{ secrets.DRIVE_CONFIG_FOLDER_ID }}
+          STATUT: ${{ job.status }}
+        run: python3 "$GITHUB_WORKSPACE/journal_etape.py" --deposer

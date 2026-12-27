@@ -37,6 +37,12 @@ concurrency:
   group: deploy_tableau_de_bord
   cancel-in-progress: false
 
+# Chaque étape note ce qu'elle affiche ; la dernière étape de chaque job
+# l'ajoute au journal sur Drive (journal_etape.py).
+defaults:
+  run:
+    shell: bash -c "python3 $GITHUB_WORKSPACE/journal_etape.py {0}"
+
 jobs:
   deployer:
     runs-on: ubuntu-latest
@@ -77,6 +83,17 @@ jobs:
           if [ -n "$RELAIS_TOKEN" ]; then
             printf '%s' "$RELAIS_TOKEN" | npx --yes $WRANGLER secret put RELAIS_TOKEN
           fi
+
+      - name: Enregistrer le journal sur Drive
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          GOOGLE_TOKEN_JSON:      ${{ secrets.GOOGLE_TOKEN_JSON }}
+          DRIVE_CONFIG_FOLDER_ID: ${{ secrets.DRIVE_CONFIG_FOLDER_ID }}
+          STATUT: ${{ job.status }}
+        run: python3 "$GITHUB_WORKSPACE/journal_etape.py" --deposer
 
   gmailpush:
     runs-on: ubuntu-latest
@@ -123,6 +140,17 @@ jobs:
             printf '%s' "$RELAIS_TOKEN" | npx --yes $WRANGLER secret put RELAIS_TOKEN
           fi
 
+      - name: Enregistrer le journal sur Drive
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          GOOGLE_TOKEN_JSON:      ${{ secrets.GOOGLE_TOKEN_JSON }}
+          DRIVE_CONFIG_FOLDER_ID: ${{ secrets.DRIVE_CONFIG_FOLDER_ID }}
+          STATUT: ${{ job.status }}
+        run: python3 "$GITHUB_WORKSPACE/journal_etape.py" --deposer
+
   notif:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -153,3 +181,14 @@ jobs:
           echo "::add-mask::$KV_ID"
           printf '\n[[kv_namespaces]]\nbinding = "PUSH_TOKENS"\nid = "%s"\n' "$KV_ID" >> wrangler.toml
           npx --yes $WRANGLER deploy
+
+      - name: Enregistrer le journal sur Drive
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          GOOGLE_TOKEN_JSON:      ${{ secrets.GOOGLE_TOKEN_JSON }}
+          DRIVE_CONFIG_FOLDER_ID: ${{ secrets.DRIVE_CONFIG_FOLDER_ID }}
+          STATUT: ${{ job.status }}
+        run: python3 "$GITHUB_WORKSPACE/journal_etape.py" --deposer

@@ -49,6 +49,12 @@ concurrency:
   group: deplacer_commandes
   cancel-in-progress: false
 
+# Chaque étape note ce qu'elle affiche ; la dernière étape de chaque job
+# l'ajoute au journal sur Drive (journal_etape.py).
+defaults:
+  run:
+    shell: bash -c "python3 $GITHUB_WORKSPACE/journal_etape.py {0}"
+
 jobs:
   deplacer:
     runs-on: ubuntu-latest
@@ -94,3 +100,14 @@ jobs:
               --repo "${{ github.repository }}"
             echo "Secret GOOGLE_TOKEN_JSON mis à jour."
           fi
+
+      - name: Enregistrer le journal sur Drive
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          GOOGLE_TOKEN_JSON:      ${{ secrets.GOOGLE_TOKEN_JSON }}
+          DRIVE_CONFIG_FOLDER_ID: ${{ secrets.DRIVE_CONFIG_FOLDER_ID }}
+          STATUT: ${{ job.status }}
+        run: python3 "$GITHUB_WORKSPACE/journal_etape.py" --deposer
