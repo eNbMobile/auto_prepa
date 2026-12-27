@@ -665,8 +665,9 @@ const PAGE = `<!doctype html>
     <!--carte:visuels_manquants-->
     <section class="card" data-carte="visuels_manquants">
       <h2>Visuels manquants</h2>
-      <p class="hint">10 produits à la fois, les plus commandés d'abord. Ouvre Courses U, appui long
-        sur la photo &gt; Copier l'image, puis Coller ici et Valider.</p>
+      <p class="hint">10 produits à la fois, les plus commandés d'abord. Sur Courses U, appui long
+        sur la photo &gt; Ouvrir l'image dans un nouvel onglet, copie son adresse, puis Coller ici :
+        la photo est reprise en 400 px.</p>
       <div id="vm-liste"></div>
       <button type="button" id="vm-suivants">Voir 10 produits</button>
       <p class="status" id="vm-status" role="status"></p>
@@ -825,15 +826,36 @@ document.querySelectorAll('form[data-workflow]').forEach((form) => {
     toile.height = Math.max(1, Math.round(image.height * echelle));
     toile.getContext('2d').drawImage(image, 0, 0, toile.width, toile.height);
     const png = await new Promise((suite) => toile.toBlob(suite, 'image/png'));
-    return { png, taille: image.width + ' × ' + image.height };
+    return {
+      png,
+      taille: image.width + ' × ' + image.height,
+      petite: Math.max(image.width, image.height) < TAILLE,
+    };
   }
 
-  async function imageCollee() {
+  // Adresse de la photo (copiée, ou jointe à « Copier l'image » sur PC), demandée en 400 px.
+  function adressePhoto(texte) {
+    const trouve = texte.replaceAll('&amp;', '&').match(/https:[/][/]static[.]coursesu[.]com[/][^ "'<>]+/);
+    if (!trouve) return null;
+    const url = new URL(trouve[0]);
+    url.searchParams.set('sw', TAILLE);
+    url.searchParams.set('sh', TAILLE);
+    if (!url.searchParams.has('sm')) url.searchParams.set('sm', 'fit');
+    return url.href;
+  }
+
+  async function contenuColle() {
+    let image = null;
+    let adresse = null;
     for (const item of await navigator.clipboard.read()) {
-      const type = item.types.find((t) => t.startsWith('image/'));
-      if (type) return item.getType(type);
+      for (const type of item.types) {
+        if (type.startsWith('image/')) image = image || await item.getType(type);
+        else if (type.startsWith('text/')) {
+          adresse = adresse || adressePhoto(await (await item.getType(type)).text());
+        }
+      }
     }
-    return null;
+    return { adresse, image };
   }
 
   function ajouter(produit) {
@@ -862,7 +884,7 @@ document.querySelectorAll('form[data-workflow]').forEach((form) => {
       }
     }
 
-    async function montrer(fichier) {
+    async function montrer(fichier, garderEtat) {
       let resultat;
       try {
         resultat = await enPng(fichier);
@@ -873,13 +895,14 @@ document.querySelectorAll('form[data-workflow]').forEach((form) => {
       const image = element('img');
       image.alt = 'Aperçu';
       image.src = URL.createObjectURL(resultat.png);
-      apercu.replaceChildren(image, element('small', resultat.taille + ' px'));
+      apercu.replaceChildren(image, element('small', resultat.taille + ' px'
+        + (resultat.petite ? ' ⚠️ petite image, moins de ' + TAILLE + ' px' : '')));
       const valider = element('button', 'Valider', 'principal');
       valider.addEventListener('click', () => envoyer('/visuels/' + produit.ean + '.png', resultat.png, 'Visuel ajouté ✅'));
       const annuler = element('button', 'Annuler');
       annuler.addEventListener('click', () => { apercu.replaceChildren(); choisir(); });
       actions.replaceChildren(valider, annuler);
-      etat.textContent = '';
+      if (!garderEtat) etat.textContent = '';
     }
 
     function choisir() {
@@ -889,13 +912,33 @@ document.querySelectorAll('form[data-workflow]').forEach((form) => {
       lien.rel = 'noopener';
       const coller = element('button', 'Coller', 'principal');
       coller.addEventListener('click', async () => {
+        let colle;
         try {
-          const fichier = await imageCollee();
-          if (fichier) await montrer(fichier);
-          else dire(etat, "Pas d'image copiée : appui long sur la photo > Copier l'image.", false);
+          colle = await contenuColle();
         } catch (err) {
-          dire(etat, "Le navigateur refuse l'accès à l'image copiée : autorise le presse-papiers, ou utilise Fichier.", false);
+          dire(etat, "Le navigateur refuse l'accès au presse-papiers : autorise-le, ou utilise Fichier.", false);
+          return;
         }
+        if (colle.adresse) {
+          etat.className = 'status';
+          etat.textContent = 'Récupération de la photo…';
+          const reponse = await fetch('/visuels/photo?url=' + encodeURIComponent(colle.adresse)).catch(() => null);
+          if (reponse && reponse.ok) {
+            await montrer(await reponse.blob());
+            return;
+          }
+          // Refus de Courses U : la même photo en 400 px s'ouvre dans le navigateur.
+          dire(etat, 'Courses U refuse la récupération. ', false);
+          const grande = element('a', 'Ouvre la photo en 400 px');
+          grande.href = colle.adresse;
+          grande.target = '_blank';
+          grande.rel = 'noopener noreferrer';
+          etat.append(grande, ", appui long > Copier l'image, puis Coller.");
+          if (!colle.image) return;
+          etat.append(' En attendant, voici la petite image copiée.');
+        }
+        if (colle.image) await montrer(colle.image, Boolean(colle.adresse));
+        else dire(etat, "Ni adresse de photo Courses U, ni image copiée.", false);
       });
       const fichier = element('label', 'Fichier');
       const champ = element('input');
@@ -978,8 +1021,33 @@ async function dejaTraite(env, ean) {
   return Boolean(visuel || introuvable);
 }
 
+/**
+ * Photo dont l'adresse a été collée par l'utilisateur. Seulement le serveur
+ * d'images de Courses U, sans suivre de redirection ; un refus est rendu tel
+ * quel (la page propose alors d'ouvrir la photo dans le navigateur).
+ */
+async function photoCoursesU(request, url) {
+  let adresse = null;
+  try { adresse = new URL(url.searchParams.get('url')); } catch (err) { /* refusée ci-dessous */ }
+  if (request.method !== 'GET' || !adresse || adresse.origin !== 'https://static.coursesu.com') {
+    return json({ ok: false, message: 'Adresse de photo invalide.' }, 400);
+  }
+  const reponse = await fetch(adresse.href, {
+    headers: { 'User-Agent': 'tableau-de-bord/1.0', Accept: 'image/*' }, redirect: 'manual',
+  });
+  const type = reponse.headers.get('content-type') || '';
+  console.log(`photo Courses U : HTTP ${reponse.status} ${type}`);
+  if (reponse.status !== 200 || !/^image\/(jpeg|png|webp|gif|avif)\b/.test(type)) {
+    return json({ ok: false, message: `Courses U : HTTP ${reponse.status}` }, 502);
+  }
+  return new Response(reponse.body, {
+    headers: { 'content-type': type, 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' },
+  });
+}
+
 /** Carte « Visuels manquants » : liste, ajout d'un visuel, produit introuvable. */
 async function routeVisuels(request, env, url) {
+  if (url.pathname === '/visuels/photo') return photoCoursesU(request, url);
   const liste = await lireListeVisuels(env);
   if (!liste) {
     return json({ ok: false, message: 'Liste pas encore prête : elle est calculée chaque soir à 22 h.' }, 503);
