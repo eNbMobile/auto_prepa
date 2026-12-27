@@ -77,10 +77,9 @@ téléphone ne répond pas. Pour l'anticipation, le worker vérifie en plus que 
 téléphone va au bout (`GET /etat/<demande>`), sinon GitHub l'envoie. Lancé à la main sur GitHub, le workflow propose d'abord la tâche au téléphone
 (`confier_telephone.py`), et ne l'exécute lui-même que si le téléphone ne la
 prend pas. Une tâche qui échoue ou est interrompue est repassée à GitHub ; pour
-la routine du soir, seulement les étapes en échec. L'étape « Alerte R2 » demande
-`CLOUDFLARE_API_TOKEN` (permission « Account Analytics : Read ») et
-`CLOUDFLARE_ACCOUNT_ID` dans `~/.auto_prepa.env` ; sans eux, elle seule passe
-par GitHub.
+la routine du soir, seulement les étapes en échec. L'étape « Alerte R2 » lit
+la consommation par le worker (`/consommation-r2`), qui garde le jeton
+Cloudflare : rien à installer sur le téléphone.
 
 Après une modification de `relais_telephone.py`, le relais se redémarre tout
 seul (`redemarrage_relais.py`) : dès que le nouveau code est récupéré (après une

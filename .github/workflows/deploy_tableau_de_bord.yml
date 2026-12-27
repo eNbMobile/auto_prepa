@@ -7,6 +7,8 @@ name: Deployer tableau de bord Cloudflare
 # Secrets du dépôt nécessaires :
 #   CLOUDFLARE_API_TOKEN   token Cloudflare, modèle « Edit Cloudflare Workers »
 #   CLOUDFLARE_ACCOUNT_ID  identifiant du compte Cloudflare
+#   (tous deux aussi installés comme secrets du worker « gmailpush », qui lit la
+#   consommation R2 pour le téléphone)
 # Facultatif :
 #   WF_GH_TOKEN            s'il est défini, (ré)installé comme secret GH_TOKEN
 #                          des workers (sinon celui déjà en place est gardé)
@@ -113,6 +115,9 @@ jobs:
           else
             echo "::warning::Secret GMAIL_PUSH_TOKEN absent : le worker refusera les notifications Pub/Sub tant qu'il n'est pas défini."
           fi
+          # Consommation R2 lue par le worker pour le téléphone (alerte_r2.py).
+          printf '%s' "$CLOUDFLARE_API_TOKEN" | npx --yes $WRANGLER secret put CLOUDFLARE_API_TOKEN
+          printf '%s' "$CLOUDFLARE_ACCOUNT_ID" | npx --yes $WRANGLER secret put CLOUDFLARE_ACCOUNT_ID
           # Téléphone (facultatif) : sans ces secrets, tout reste sur GitHub Actions.
           if [ -n "$RELAIS_TOKEN" ]; then
             printf '%s' "$RELAIS_TOKEN" | npx --yes $WRANGLER secret put RELAIS_TOKEN

@@ -415,6 +415,26 @@ function debounce(env) {
   return env.DEBOUNCE.get(id);
 }
 
+// Même requête dans alerte_r2.py (secours GitHub).
+const REQUETE_R2 = `
+query($compte: String!, $debut: Time!, $fin: Time!) {
+  viewer {
+    accounts(filter: {accountTag: $compte}) {
+      r2OperationsAdaptiveGroups(limit: 10000,
+          filter: {datetime_geq: $debut, datetime_leq: $fin}) {
+        sum { requests }
+        dimensions { actionType }
+      }
+      r2StorageAdaptiveGroups(limit: 10000,
+          filter: {datetime_geq: $debut, datetime_leq: $fin}) {
+        max { payloadSize metadataSize }
+        dimensions { bucketName }
+      }
+    }
+  }
+}
+`;
+
 const TAILLE_MAX_VISUEL = 2 * 1024 * 1024; // un visuel de 400 px fait 100 à 200 Ko
 
 export default {
@@ -570,6 +590,36 @@ export default {
       if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
       await debounce(env).fetch('https://debounce/battement', { method: 'POST' });
       return new Response(null, { status: 204 });
+    }
+
+    // Consommation R2 du compte pour alerte_r2.py sur le téléphone : requête
+    // figée, le jeton Cloudflare ne sort jamais du worker.
+    if (url.pathname === '/consommation-r2') {
+      if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
+      let corps = null;
+      try { corps = await request.json(); } catch {}
+      const instant = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
+      if (!corps || !instant.test(corps.debut) || !instant.test(corps.fin)) {
+        return new Response('Bad request', { status: 400 });
+      }
+      if (!env.CLOUDFLARE_API_TOKEN || !env.CLOUDFLARE_ACCOUNT_ID) {
+        return new Response('Not configured', { status: 503 });
+      }
+      const reponse = await fetch('https://api.cloudflare.com/client/v4/graphql', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${env.CLOUDFLARE_API_TOKEN}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          query: REQUETE_R2,
+          variables: { compte: env.CLOUDFLARE_ACCOUNT_ID, debut: corps.debut, fin: corps.fin },
+        }),
+      });
+      console.log(`consommation R2 : HTTP ${reponse.status}`);
+      return new Response(reponse.body, {
+        status: reponse.ok ? 200 : 502, headers: { 'Content-Type': 'application/json' },
+      });
     }
 
     // Visuels produits manquants, envoyés par le téléphone (visuels_coursesu.py) :

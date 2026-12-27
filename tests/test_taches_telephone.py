@@ -22,6 +22,7 @@ nom = os.path.basename(sys.argv[1] if sys.argv[0].endswith("bootstrap.py") else 
 print("lance", nom, sys.argv[2:] if sys.argv[0].endswith("bootstrap.py") else sys.argv[1:])
 assert os.environ["HOME"] == os.getcwd() and "GH_PAT" not in os.environ
 echecs = os.environ.get("ECHECS", "").split()
+assert ("CONSOMMATION_R2_URL" in os.environ) == (nom == "alerte_r2.py")
 if nom + ":mail" in echecs: print("  Email envoyé.")
 if nom + ":anticipation" in echecs: print("  Email anticipation envoye.")
 if nom + ":incident" in echecs: print("  Upload Archives/VMS/ échoué : x")
@@ -41,8 +42,6 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(rt, "mettre_a_jour_code", lambda: None)
     monkeypatch.setattr(rt, "dependances_controle", lambda log: True)
     monkeypatch.setenv("GH_PAT", "x")
-    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "x")
-    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "x")
     monkeypatch.setattr(rt, "DOSSIER_VUES", str(tmp_path / "vues"))
     monkeypatch.setattr(rt, "_DERNIERE_REPRISE", {})
     github = []
@@ -88,6 +87,7 @@ def test_routine_jour_ferme_seulement_l_alerte_r2(env, monkeypatch):
     ("adresses_inconnues.py difference_stocks.py", "2,5"),
     ("difference_stocks.py difference_stocks.py:mail", None),   # mail parti : pas de second
     ("generer_ventes.py:incident", "4"),
+    ("alerte_r2.py", "6"),                          # worker ou Cloudflare en panne
 ])
 def test_routine_seules_les_etapes_en_echec_vont_sur_github(env, monkeypatch, echecs, etapes):
     monkeypatch.setenv("ECHECS", echecs)
@@ -96,12 +96,6 @@ def test_routine_seules_les_etapes_en_echec_vont_sur_github(env, monkeypatch, ec
     attendu = [("/secours-tache/routine_soir", "routine_soir.yml",
                 {"date": "", "tester_alerte_r2": "false", "etapes": etapes, "secours": "true"})]
     assert github == (attendu if etapes else [])
-
-
-def test_routine_sans_identifiants_cloudflare(env, monkeypatch):
-    monkeypatch.delenv("CLOUDFLARE_API_TOKEN")
-    lances, github = _lancer(env, "routine_soir")
-    assert len(lances) == 5 and github[0][2]["etapes"] == "6"
 
 
 def test_demande_de_la_veille_ou_trop_ancienne(env, monkeypatch):

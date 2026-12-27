@@ -1173,11 +1173,9 @@ def executer_tache(nom, chemin):
                     script, *args = dict(etapes_tache(nom, inputs))[numero]
                 suivantes = [n for n, _ in etapes[i + 1:]]
                 noter([numero, *suivantes])
-                if script == "bootstrap.py" and args[0] == "alerte_r2.py" and not (
-                        env.get("CLOUDFLARE_API_TOKEN") and env.get("CLOUDFLARE_ACCOUNT_ID")):
-                    log.write("Alerte R2 : identifiants Cloudflare absents du téléphone → GitHub\n")
-                    a_refaire.append(numero)
-                    continue
+                # Le worker lit la consommation : le jeton Cloudflare reste chez lui.
+                env_etape = ({**env, "CONSOMMATION_R2_URL": url_worker("/consommation-r2")}
+                             if args and args[0] == "alerte_r2.py" else env)
                 mail, incidents = threading.Event(), []
 
                 def sur_ligne(ligne):
@@ -1193,7 +1191,7 @@ def executer_tache(nom, chemin):
                 log.write(f"étape {numero} : {args[0] if script == 'bootstrap.py' else script}\n")
                 code = lancer_horodate([sys.executable, os.path.join(ICI, script), *args], log, debut,
                                        max(1, fin - (time.time() if nom == "anticipation_commandes" else debut)),
-                                       sur_ligne, cwd=work_dir, env=env,
+                                       sur_ligne, cwd=work_dir, env=env_etape,
                                        start_new_session=True, doux=nom != "anticipation_commandes",
                                        au_depart=noter_processus)
                 a_repasser = bool(incidents) or (code != 0 and not mail.is_set())
