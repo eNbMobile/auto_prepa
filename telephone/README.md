@@ -20,7 +20,7 @@ Mail → Pub/Sub → worker gmailpush ──▶ téléphone (tunnel privé Cloud
 Dans Termux :
 
 ```
-export GH_PAT='le jeton GitHub'
+read -rs GH_PAT && export GH_PAT   # coller le jeton GitHub, puis Entrée
 curl -fsSLO -H "Authorization: Bearer $GH_PAT" https://raw.githubusercontent.com/eNbMobile/auto_prepa/main/telephone/installer.sh && bash installer.sh
 nano ~/.auto_prepa.env
 ```

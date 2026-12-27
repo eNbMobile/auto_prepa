@@ -2,7 +2,7 @@
 # Installation du relais aut_prep sur le téléphone (Termux, depuis F-Droid).
 # À lancer une fois (télécharger PUIS exécuter : avec « curl | bash », pkg
 # lit l'entrée standard et avale la suite du script) :
-#   export GH_PAT='le jeton GitHub'
+#   read -rs GH_PAT && export GH_PAT   # coller le jeton GitHub, puis Entrée
 #   curl -fsSLO -H "Authorization: Bearer $GH_PAT" https://raw.githubusercontent.com/eNbMobile/auto_prepa/main/telephone/installer.sh && bash installer.sh
 # Relançable sans risque (met à jour ce qui est déjà installé).
 set -e
