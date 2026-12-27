@@ -765,16 +765,16 @@ document.querySelectorAll('form[data-workflow]').forEach((form) => {
 
   async function contenuColle() {
     let image = null;
+    let adresse = null;
     for (const item of await navigator.clipboard.read()) {
       for (const type of item.types) {
         if (type.startsWith('image/')) image = image || await item.getType(type);
         else if (type.startsWith('text/')) {
-          const adresse = adressePhoto(await (await item.getType(type)).text());
-          if (adresse) return { adresse, image };
+          adresse = adresse || adressePhoto(await (await item.getType(type)).text());
         }
       }
     }
-    return { image };
+    return { adresse, image };
   }
 
   function ajouter(produit) {
@@ -952,7 +952,7 @@ async function photoCoursesU(request, url) {
     return json({ ok: false, message: 'Adresse de photo invalide.' }, 400);
   }
   const reponse = await fetch(adresse.href, {
-    headers: { 'User-Agent': 'enbmobile-tableau-de-bord', Accept: 'image/*' }, redirect: 'manual',
+    headers: { 'User-Agent': 'tableau-de-bord/1.0', Accept: 'image/*' }, redirect: 'manual',
   });
   const type = reponse.headers.get('content-type') || '';
   console.log(`photo Courses U : HTTP ${reponse.status} ${type}`);
