@@ -148,4 +148,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as e:   # jamais le message : il contient l'URL Drive
+        print(f"ERREUR : {type(e).__name__} {getattr(getattr(e, 'resp', None), 'status', '')}")
+        sys.exit(1)
