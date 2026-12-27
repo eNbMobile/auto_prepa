@@ -63,6 +63,10 @@ ICI = os.path.dirname(os.path.abspath(__file__))
 # redémarre le relais quand elle a changé (redemarrage_relais.py).
 EMPREINTE = redemarrage_relais.empreinte()
 DEPOT = "eNbMobile/auto_prepa"
+# Jeton donné à git seulement si GitHub le demande (dépôt privé). Même texte
+# dans telephone/installer.sh.
+AUTH_GIT = ("!f() { [ \"$1\" = get ] || return 0; [ -n \"$GH_PAT\" ] || . ~/.auto_prepa.env; "
+            "echo username=x-access-token; echo \"password=$GH_PAT\"; }; f")
 URL_WORKER = os.environ.get("GMAILPUSH_URL", "https://gmailpush.coopu.workers.dev").rstrip("/")
 PORT = int(os.environ.get("RELAIS_PORT", "8787"))
 DOSSIER_ETAT = os.path.expanduser("~/.auto_prepa")
@@ -258,9 +262,13 @@ def mettre_a_jour_code():
     """Récupère la dernière version du dépôt (comme le checkout du workflow)."""
     # Sans réseau GitHub, on tourne avec la version locale.
     try:
+        # Réglage gardé dans le dépôt local : sert aussi au git pull à la main.
+        subprocess.run(["git", "-C", ICI, "config", "credential.https://github.com.helper", AUTH_GIT],
+                       timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         r = subprocess.run(["git", "-C", ICI, "pull", "--ff-only"], timeout=30,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                           errors="replace", env={**os.environ, "LC_ALL": "C"})
+                           errors="replace",
+                           env={**os.environ, "LC_ALL": "C", "GIT_TERMINAL_PROMPT": "0"})
     except Exception as e:
         return journal(f"code non mis à jour ({type(e).__name__})")
     if r.returncode != 0:

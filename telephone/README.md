@@ -20,9 +20,14 @@ Mail → Pub/Sub → worker gmailpush ──▶ téléphone (tunnel privé Cloud
 Dans Termux :
 
 ```
-curl -fsSLO https://raw.githubusercontent.com/eNbMobile/auto_prepa/main/telephone/installer.sh && bash installer.sh
+read -rs GH_PAT && export GH_PAT   # coller le jeton GitHub, puis Entrée
+curl -fsSLO -H "Authorization: Bearer $GH_PAT" https://raw.githubusercontent.com/eNbMobile/auto_prepa/main/telephone/installer.sh && bash installer.sh
 nano ~/.auto_prepa.env
 ```
+
+`GH_PAT` sert aussi aux mises à jour du code (`git pull`) quand le dépôt est
+privé : il lui faut l'accès au contenu du dépôt (jeton classique : `repo`, et
+pas seulement `public_repo`).
 
 ## Tunnel privé (Workers VPC, sans domaine)
 
@@ -98,4 +103,4 @@ Journaux : `~/.auto_prepa/relais.log` (service) et `~/.auto_prepa/logs/`
 Tout est aussi déposé sur Drive, toutes les 5 min environ :
 `Archives/logs_BDC/` pour aut_prep, `Archives/logs_WF/<workflow>/` pour le
 reste, avec les événements du relais dans `logs_WF/relais_telephone/`. Les runs
-GitHub y sont ajoutés par `journal_workflows.yml`.
+GitHub y sont ajoutés une fois par jour, le soir, par `journal_workflows.yml`.
