@@ -132,8 +132,13 @@ class Etat:
         self.traites.append(pdf["id"])
 
     def compter(self, texte, eans):
-        libelles = cs.extraire_ventes_pdf(texte, None)[1]
-        for ean in set(eans):
+        # La liste est affichée sur une page ouverte : seulement les codes lus
+        # sur une ligne produit et les libellés suivis de « dont TVA », jamais
+        # l'en-tête du bon (client, téléphone).
+        lignes = [ligne for ligne in texte.splitlines()
+                  if "dont tva" in ligne.lower() or not re.match(r"\s{0,20}\d{1,3}\s{10,}", ligne)]
+        ventes, libelles = cs.extraire_ventes_pdf("\n".join(lignes), None)
+        for ean in set(eans) & set(ventes):
             produit = self.produits.setdefault(ean, ["", 0])
             produit[0] = libelles.get(ean) or produit[0]
             produit[1] += 1
@@ -142,7 +147,9 @@ class Etat:
         """[[ean, libellé]] du plus commandé au moins commandé, puis les
         produits plus anciens, sans libellé."""
         tries = sorted(self.produits, key=lambda e: -self.produits[e][1])
-        anciens = [e["ean"] for e in reversed(self.visuels) if e["ean"] not in self.produits]
+        # Anciens codes lus n'importe où dans le bon : 00… pourrait être un téléphone.
+        anciens = [e["ean"] for e in reversed(self.visuels)
+                   if e["ean"] not in self.produits and not e["ean"].startswith("00")]
         return [[e, self.produits.get(e, [""])[0]] for e in tries + anciens
                 if not au_poids(e) and e != FRAIS_PREPARATION]
 

@@ -139,6 +139,16 @@ def test_premier_comptage_puis_liste_envoyee(lancer, monkeypatch, capsys):
     assert json.loads(drive.f["p"][2]) == produits and "secret" not in capsys.readouterr().out
 
 
+def test_en_tete_client_jamais_dans_la_liste():
+    etat = ce.Etat.__new__(ce.Etat)
+    telephone = next(t for t in (f"0033612345{n:03d}" for n in range(100)) if ce.valider_ean13(t))
+    texte = (f"Tel : {telephone}\n 12               M. EXEMPLE\n              {EAN}\n"
+             + _bon((AUTRE, "Pommes", 1)).decode())
+    etat.produits, etat.visuels = {}, [{"ean": telephone}]
+    etat.compter(texte, ce.extraire_eans(texte))
+    assert etat.a_illustrer() == [[EAN, ""], [AUTRE, "Pommes"]]
+
+
 def test_bons_anciens_pas_recomptes(lancer):
     drive = Drive({"1": _bon((EAN, "Velouté", 1))}, traites=["1"], produits={}, jour="01_01/01_2020")
     lancer(drive)
