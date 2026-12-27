@@ -935,7 +935,6 @@ TACHES = {
     "anticipation_commandes": 9 * 60,   # moins que la surveillance du worker (10 min)
 }
 DOSSIER_TACHES = os.path.join(DOSSIER_ETAT, "taches")
-EANS_LISTE = os.path.join(DOSSIER_ETAT, "eans.txt")   # collecte_ean → visuels_coursesu
 # Au-delà, une demande est abandonnée : les stocks ont changé pour les deux
 # premières ; les autres restent utiles plusieurs jours.
 AGE_MAX_TACHE_S = {"routine_soir": 12 * 3600, "calculer_stocks_insuffisants": 6 * 3600,
@@ -1114,18 +1113,6 @@ def _lire_tache(nom, chemin):
         return None
 
 
-def rattraper_visuels():
-    """Visuels manquants des EAN déjà commandés, en tâche de fond : une panne
-    ici ne concerne pas la collecte."""
-    try:
-        subprocess.Popen([sys.executable, os.path.join(ICI, "visuels_coursesu.py"),
-                          "--rattraper", EANS_LISTE], cwd=ICI, env=env_run(ICI),
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True)
-    except OSError as e:
-        journal(f"visuels non lancés ({type(e).__name__})")
-
-
 def executer_tache(nom, chemin):
     """Exécute une demande comme le workflow nom, dans un dossier neuf. Chaque
     étape est indépendante ; celles qui échouent (et elles seules) sont
@@ -1192,8 +1179,6 @@ def executer_tache(nom, chemin):
                 # Le worker lit la consommation : le jeton Cloudflare reste chez lui.
                 env_etape = ({**env, "CONSOMMATION_R2_URL": url_worker("/consommation-r2")}
                              if args and args[0] == "alerte_r2.py" else env)
-                if nom == "collecte_ean":
-                    env_etape = {**env, "EANS_LISTE": EANS_LISTE}
                 mail, incidents = threading.Event(), []
 
                 def sur_ligne(ligne):
@@ -1217,8 +1202,6 @@ def executer_tache(nom, chemin):
                           f"{' → GitHub' if a_repasser else ''}\n")
                 if a_repasser:
                     a_refaire.append(numero)
-                elif nom == "collecte_ean":
-                    rattraper_visuels()
                 noter(suivantes)
     except Exception as e:
         journal(f"{nom} : erreur inattendue ({type(e).__name__})")

@@ -7,7 +7,6 @@ Logs publics sur GitHub : ni numéro de commande, ni identifiant Drive.
 """
 import io
 import json
-import os
 import re
 import subprocess
 import sys
@@ -144,10 +143,6 @@ def main():
         etat.sauvegarder()
     print(f"{lus} nouveau(x) bon(s) lu(s), {erreurs} en erreur, "
           f"{len(etat.visuels) - avant} nouvel(s) EAN")
-    liste = os.environ.get("EANS_LISTE")   # téléphone : visuels à rattraper
-    if liste:
-        with open(liste, "w", encoding="utf-8") as f:
-            f.write("\n".join(e["ean"] for e in etat.visuels))
     if erreurs and not lus:
         sys.exit(1)
 

@@ -87,11 +87,9 @@ commande, ou toutes les 20 min environ) et après 45 s sans activité. À la mai
 `git -C ~/auto_prepa pull --ff-only && ~/.termux/boot/auto_prepa.sh`.
 
 À la fin de chaque commande, les visuels absents du bucket R2 « visuels » sont
-cherchés sur Courses U, à défaut sur Open Food Facts, et ajoutés par le worker
-`gmailpush` (`visuels_coursesu.py`, téléphone uniquement, en tâche de fond). Si
-un site refuse l'accès, nouvel essai 6 h plus tard au plus tôt. Chaque soir,
-`collecte_ean` y ajoute 2 000 des EAN déjà commandés (`visuels_ean.json`),
-jusqu'à les avoir tous vérifiés. Journal :
+cherchés sur Courses U et ajoutés par le worker `gmailpush`
+(`visuels_coursesu.py`, téléphone uniquement, en tâche de fond). Si le site
+refuse l'accès, nouvel essai 6 h plus tard au plus tôt. Journal :
 `~/.auto_prepa/visuels/visuels.log`.
 
 Journaux : `~/.auto_prepa/relais.log` (service) et `~/.auto_prepa/logs/`
