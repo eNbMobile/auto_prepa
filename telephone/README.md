@@ -102,5 +102,5 @@ Journaux : `~/.auto_prepa/relais.log` (service) et `~/.auto_prepa/logs/`
 `-controle` pour les contrôles de stock, `-<nom>` pour les autres tâches).
 Tout est aussi déposé sur Drive, toutes les 5 min environ :
 `Archives/logs_BDC/` pour aut_prep, `Archives/logs_WF/<workflow>/` pour le
-reste, avec les événements du relais dans `logs_WF/relais_telephone/`. Les runs
-GitHub y sont ajoutés une fois par jour, le soir, par `journal_workflows.yml`.
+reste, avec les événements du relais dans `logs_WF/relais_telephone/`. Chaque
+workflow GitHub y ajoute lui-même son journal à la fin de chaque job (`journal_etape.py`).
