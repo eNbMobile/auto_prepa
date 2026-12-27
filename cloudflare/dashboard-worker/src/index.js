@@ -272,7 +272,7 @@ function appelTelephone(env, chemin, options) {
 /**
  * Confie la demande au téléphone. Renvoie :
  *  - 'accepte'   : il s'en charge (et repasse lui-même à GitHub en cas d'échec) ;
- *  - 'absent'    : il ne répond pas → GitHub, sauf relais suspendu ;
+ *  - 'absent'    : il ne répond pas → GitHub, tout de suite ou plus tard (signalerMuet) ;
  *  - 'refuse'    : il n'a rien pris (non configuré, refus 4xx) → GitHub ;
  *  - 'incertain' : demande envoyée sans confirmation. Ne pas la rejouer sur
  *    GitHub : un « lendemain » forcé serait appliqué deux fois, un contrôle
@@ -304,6 +304,26 @@ async function confierAuTelephone(env, chemin, inputs) {
     console.log(`téléphone sans confirmation (${err && err.message})`);
     return 'incertain';
   }
+}
+
+/**
+ * Téléphone muet : le worker gmailpush décide (DELAIS) et garde la demande si
+ * GitHub doit attendre. { action: 'github' | 'reporte' | 'suspendu', heure }.
+ */
+async function signalerMuet(env, workflow, inputs) {
+  try {
+    const objet = env.DEBOUNCE.get(env.DEBOUNCE.idFromName('unique'));
+    const reponse = await objet.fetch('https://debounce/muet', {
+      method: 'POST',
+      body: JSON.stringify({
+        nom: workflow.file.replace('.yml', ''), chemin: workflow.cheminTelephone, inputs,
+      }),
+    });
+    if (reponse.ok) return await reponse.json();
+  } catch (err) {
+    console.log(`report impossible (${err && err.message})`);
+  }
+  return { action: 'github' };
 }
 
 /**
@@ -676,9 +696,9 @@ const PAGE = `<!doctype html>
     <!--carte:relais_github-->
     <section class="card" data-carte="relais_github">
       <h2>Relais GitHub</h2>
-      <p class="hint">Quand le téléphone ne répond pas, GitHub prend le relais. Suspendu, GitHub ne
-        lance plus rien à sa place : les commandes attendent le retour du téléphone, les autres
-        tâches (anticipation du matin, routine du soir…) ne sont pas rattrapées.</p>
+      <p class="hint">Quand le téléphone ne répond pas, GitHub prend le relais : tout de suite pour
+        l'anticipation et les stocks, après 15 min pour les commandes, 1 h pour le reste. Suspendu, il
+        ne lance plus rien : les commandes attendent le téléphone, le reste n'est pas rattrapé.</p>
       <button type="button" id="rg-bouton" disabled>Suspendre le relais</button>
       <p class="status" id="rg-status" role="status">Lecture de l'état…</p>
     </section>
@@ -1152,7 +1172,16 @@ export default {
 
       if (workflow.cheminTelephone) {
         const etat = await confierAuTelephone(env, workflow.cheminTelephone, built.inputs);
-        if (etat === 'absent' && await relaisGithub(env).catch(() => false)) {
+        const muet = etat === 'absent' ? await signalerMuet(env, workflow, built.inputs) : {};
+        if (muet.action === 'reporte') {
+          journaliserClic(request, workflow, built.inputs, null, `reporté (GitHub à ${muet.heure})`);
+          return json({
+            ok: true,
+            message: `Le téléphone ne répond pas : ${workflow.label} sera lancé dès son retour, `
+              + `ou sur GitHub à ${muet.heure} ⏳ — ${built.detail}.`,
+          });
+        }
+        if (muet.action === 'suspendu') {
           journaliserClic(request, workflow, built.inputs, null, 'aucun (relais GitHub suspendu)');
           return json({
             ok: false,
