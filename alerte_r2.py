@@ -108,13 +108,14 @@ def _format(nom, valeur):
 
 
 def _envoyer(sujet, texte):
+    """Mail technique (R2, téléphone muet) : à EMAIL_TECHNIQUE."""
     cs._charger_config()
     svc = cs._get_gmail_service()
-    if not svc or not cs.EMAIL_DESTINATAIRE:
+    if not svc or not cs.EMAIL_TECHNIQUE:
         print("  Gmail indisponible : mail non envoyé.")
         return False
     msg = MIMEText(texte, "plain", "utf-8")
-    msg["To"] = cs.EMAIL_DESTINATAIRE
+    msg["To"] = cs.EMAIL_TECHNIQUE
     msg["Subject"] = sujet
     raw = base64.urlsafe_b64encode(msg.as_bytes()).decode()
     svc.users().messages().send(userId="me", body={"raw": raw}).execute()

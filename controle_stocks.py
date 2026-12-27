@@ -124,6 +124,7 @@ TOKEN_FILE         = os.path.expanduser("~/.auto_prepa_token.json")
 SCOPES             = ["https://www.googleapis.com/auth/drive"]
 EMAIL_DESTINATAIRE = ""  # chargé depuis config.json
 EMAIL_COPIE_STOCK  = ""  # chargé depuis config.json (email_destinataire_2)
+EMAIL_TECHNIQUE    = ""  # alertes techniques : email_technique, sinon email_destinataire
 
 def _col_index(ref):
     """Convertit une référence Excel type 'AB' en index 0-based."""
@@ -1681,7 +1682,7 @@ def envoyer_email_lgv(pdf_lgv, nb, semaine_suivante, nb_promo=0, semaines_promo=
 def _charger_config():
     """Charge config.json depuis DRIVE_CONFIG_FOLDER_ID et initialise les globals."""
     global DRIVE_CONTROLE_FOLDER_ID, DRIVE_BDC_FOLDER_ID, EMAIL_DESTINATAIRE, EMAIL_COPIE_STOCK
-    global DRIVE_BONS_FOLDER_ID
+    global DRIVE_BONS_FOLDER_ID, EMAIL_TECHNIQUE
     if not DRIVE_CONFIG_FOLDER_ID:
         print("ERREUR : secret DRIVE_CONFIG_FOLDER_ID manquant.")
         sys.exit(1)
@@ -1710,6 +1711,7 @@ def _charger_config():
         DRIVE_BDC_FOLDER_ID      = cfg["drive_bdc_folder_id"]
         EMAIL_DESTINATAIRE       = cfg["email_destinataire"]
         EMAIL_COPIE_STOCK        = cfg["email_destinataire_2"]
+        EMAIL_TECHNIQUE          = str(cfg.get("email_technique", "") or "").strip() or EMAIL_DESTINATAIRE
         DRIVE_BONS_FOLDER_ID     = str(cfg.get("drive_bons_folder_id", "") or "").strip()
     except Exception as e:
         print(f"ERREUR chargement config Drive : {type(e).__name__}")

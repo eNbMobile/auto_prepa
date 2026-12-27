@@ -22,7 +22,7 @@
 
 ## Destinataires des mails
 
-- **Technique → adresse personnelle de l'utilisateur** (Hotmail), jamais celle de l'entreprise : tests, modifications de tests, alertes de téléphone absent ou muet.
+- **Technique → adresse personnelle de l'utilisateur** (Hotmail), jamais celle de l'entreprise : tests, modifications de tests, alertes de téléphone absent ou muet, alerte R2. Clé `email_technique` de `config.json` (`cs.EMAIL_TECHNIQUE` dans le code).
 - **Opérationnel → destinataires habituels** (`email_destinataire`, `email_destinataire_2` de `config.json`), sans changement : tous les résultats des workflows (anticipation, contrôle de stocks, ruptures, différences…).
 - Le dépôt est public : ne jamais écrire l'adresse personnelle en clair dans le code, ce fichier ou les logs (elle est dans la mémoire de Claude).
 
