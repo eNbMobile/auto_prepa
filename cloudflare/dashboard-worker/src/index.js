@@ -404,6 +404,18 @@ const PAGE = `<!doctype html>
   .status.ok { color: var(--ok); }
   .status.ko { color: var(--ko); }
   .status a { color: inherit; }
+  .produit { border-top: 1px solid var(--border); padding: 12px 0; }
+  .produit p { margin: 0 0 8px; overflow-wrap: anywhere; }
+  .produit small { color: var(--muted); }
+  .produit .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .produit .actions > * {
+    width: auto; margin: 0; padding: 7px 12px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--bg); color: var(--text);
+    font: inherit; font-size: 0.88rem; font-weight: 600; text-decoration: none; cursor: pointer;
+  }
+  .produit .actions > .principal { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .produit img { display: block; max-width: 200px; max-height: 200px; margin: 0 0 8px; background: #fff; }
+  .produit.fait { opacity: 0.6; }
   footer { text-align: center; margin-top: 28px; font-size: 0.85rem; }
   footer a { color: var(--muted); }
   /* Grand écran : cartes côte à côte (2 ou 3 colonnes selon la largeur). */
@@ -612,6 +624,16 @@ const PAGE = `<!doctype html>
         <p class="status" role="status"></p>
       </form>
     </section>
+
+    <!--carte:visuels_manquants-->
+    <section class="card" data-carte="visuels_manquants">
+      <h2>Visuels manquants</h2>
+      <p class="hint">10 produits à la fois, les plus commandés d'abord. Ouvre Courses U, appui long
+        sur la photo &gt; Copier l'image, puis Coller ici et Valider.</p>
+      <div id="vm-liste"></div>
+      <button type="button" id="vm-suivants">Voir 10 produits</button>
+      <p class="status" id="vm-status" role="status"></p>
+    </section>
 <!--fin-cartes-->
   </div>
 
@@ -631,11 +653,11 @@ const PAGE = `<!doctype html>
   const COLONNES = [
     ['controle_stocks', 'anticipation', 'manquants'],
     ['generer_ventes', 'calculer_stocks_insuffisants'],
-    ['deplacer_commandes'],
+    ['deplacer_commandes', 'visuels_manquants'],
   ];
   const conteneur = document.querySelector('.cards');
   const cartes = [...conteneur.querySelectorAll('.card')];
-  const cle = (carte) => carte.querySelector('form[data-workflow]')?.dataset.workflow;
+  const cle = (carte) => carte.dataset.carte || carte.querySelector('form[data-workflow]')?.dataset.workflow;
   const grand = matchMedia('(min-width: 1100px)');
   const disposer = () => {
     conteneur.replaceChildren();
@@ -693,6 +715,149 @@ document.querySelectorAll('form[data-workflow]').forEach((form) => {
     }
   });
 });
+
+// Visuels manquants : 10 produits, une image collée ou choisie pour chacun.
+(() => {
+  const liste = document.getElementById('vm-liste');
+  if (!liste) return;
+  const bouton = document.getElementById('vm-suivants');
+  const statut = document.getElementById('vm-status');
+  const TAILLE = 400;
+  let depuis = 0;
+
+  const element = (balise, texte, classe) => {
+    const e = document.createElement(balise);
+    if (texte) e.textContent = texte;
+    if (classe) e.className = classe;
+    return e;
+  };
+  const dire = (cible, texte, ok) => {
+    cible.className = 'status ' + (ok ? 'ok' : 'ko');
+    cible.textContent = texte;
+  };
+
+  async function enPng(fichier) {
+    const image = await createImageBitmap(fichier);
+    const echelle = Math.min(1, TAILLE / Math.max(image.width, image.height));
+    const toile = document.createElement('canvas');
+    toile.width = Math.max(1, Math.round(image.width * echelle));
+    toile.height = Math.max(1, Math.round(image.height * echelle));
+    toile.getContext('2d').drawImage(image, 0, 0, toile.width, toile.height);
+    const png = await new Promise((suite) => toile.toBlob(suite, 'image/png'));
+    return { png, taille: image.width + ' × ' + image.height };
+  }
+
+  async function imageCollee() {
+    for (const item of await navigator.clipboard.read()) {
+      const type = item.types.find((t) => t.startsWith('image/'));
+      if (type) return item.getType(type);
+    }
+    return null;
+  }
+
+  function ajouter(produit) {
+    const ligne = element('div', '', 'produit');
+    const titre = element('p', produit.libelle || 'Produit sans libellé');
+    titre.append(document.createElement('br'), element('small', produit.ean));
+    const apercu = element('div');
+    const actions = element('div', '', 'actions');
+    const etat = element('p', '', 'status');
+    ligne.append(titre, apercu, actions, etat);
+    liste.append(ligne);
+
+    async function envoyer(chemin, corps, message) {
+      for (const b of actions.children) b.disabled = true;
+      try {
+        const reponse = await fetch(chemin, { method: 'PUT', body: corps });
+        const data = await reponse.json();
+        if (!data.ok) throw new Error(data.message);
+        apercu.replaceChildren();
+        actions.replaceChildren();
+        ligne.classList.add('fait');
+        dire(etat, message, true);
+      } catch (err) {
+        for (const b of actions.children) b.disabled = false;
+        dire(etat, err.message || 'Envoi impossible.', false);
+      }
+    }
+
+    async function montrer(fichier) {
+      let resultat;
+      try {
+        resultat = await enPng(fichier);
+      } catch (err) {
+        dire(etat, 'Image illisible.', false);
+        return;
+      }
+      const image = element('img');
+      image.alt = 'Aperçu';
+      image.src = URL.createObjectURL(resultat.png);
+      apercu.replaceChildren(image, element('small', resultat.taille + ' px'));
+      const valider = element('button', 'Valider', 'principal');
+      valider.addEventListener('click', () => envoyer('/visuels/' + produit.ean + '.png', resultat.png, 'Visuel ajouté ✅'));
+      const annuler = element('button', 'Annuler');
+      annuler.addEventListener('click', () => { apercu.replaceChildren(); choisir(); });
+      actions.replaceChildren(valider, annuler);
+      etat.textContent = '';
+    }
+
+    function choisir() {
+      const lien = element('a', 'Ouvrir Courses U');
+      lien.href = 'https://www.coursesu.com/recherche?q=' + (produit.ean.replace(/^0+/, '') || produit.ean);
+      lien.target = '_blank';
+      lien.rel = 'noopener';
+      const coller = element('button', 'Coller', 'principal');
+      coller.addEventListener('click', async () => {
+        try {
+          const fichier = await imageCollee();
+          if (fichier) await montrer(fichier);
+          else dire(etat, "Pas d'image copiée : appui long sur la photo > Copier l'image.", false);
+        } catch (err) {
+          dire(etat, "Le navigateur refuse l'accès à l'image copiée : autorise le presse-papiers, ou utilise Fichier.", false);
+        }
+      });
+      const fichier = element('label', 'Fichier');
+      const champ = element('input');
+      champ.type = 'file';
+      champ.accept = 'image/*';
+      champ.hidden = true;
+      champ.addEventListener('change', () => { if (champ.files[0]) montrer(champ.files[0]); });
+      fichier.append(champ);
+      const introuvable = element('button', 'Introuvable');
+      introuvable.addEventListener('click', () => envoyer('/visuels/' + produit.ean + '/introuvable', null, 'Ne sera plus proposé.'));
+      actions.replaceChildren(lien, coller, fichier, introuvable);
+    }
+    choisir();
+  }
+
+  bouton.addEventListener('click', async () => {
+    bouton.disabled = true;
+    statut.className = 'status';
+    statut.textContent = 'Recherche…';
+    try {
+      const produits = [];
+      let fin = false;
+      while (produits.length < 10 && !fin) {
+        const reponse = await fetch('/visuels/manquants?depuis=' + depuis + '&nombre=' + (10 - produits.length));
+        const data = await reponse.json();
+        if (!data.ok) throw new Error(data.message);
+        produits.push(...data.produits);
+        fin = data.suite === null;
+        if (!fin) depuis = data.suite;
+      }
+      liste.replaceChildren();
+      produits.forEach(ajouter);
+      depuis = fin ? 0 : depuis;
+      bouton.textContent = fin ? 'Revenir au début' : '10 suivants';
+      dire(statut, produits.length ? '' : 'Aucun visuel manquant ✅', true);
+      if (produits.length) liste.scrollIntoView({ block: 'nearest' });
+    } catch (err) {
+      dire(statut, err.message || 'Impossible de contacter le serveur. Réessaie.', false);
+    } finally {
+      bouton.disabled = false;
+    }
+  });
+})();
 </script>
 </body>
 </html>`;
@@ -713,6 +878,74 @@ function renderPage(hidden, env) {
 }
 
 /* ------------------------------------------------------------------ fetch */
+
+/* ---------------------------------------------------- visuels manquants */
+
+const LISTE_VISUELS = 'config/visuels_manquants.json'; // écrite par gmailpush
+const TAILLE_MAX_VISUEL = 2 * 1024 * 1024;
+const EXAMEN_MAX = 200; // produits vérifiés par requête (2 lectures R2 chacun)
+
+async function lireListeVisuels(env) {
+  const objet = await env.VISUELS.get(LISTE_VISUELS);
+  return objet ? objet.json() : null;
+}
+
+async function dejaTraite(env, ean) {
+  const [visuel, introuvable] = await Promise.all([
+    env.VISUELS.head(`${ean}.png`), env.VISUELS.head(`introuvables/${ean}`),
+  ]);
+  return Boolean(visuel || introuvable);
+}
+
+/** Carte « Visuels manquants » : liste, ajout d'un visuel, produit introuvable. */
+async function routeVisuels(request, env, url) {
+  const liste = await lireListeVisuels(env);
+  if (!liste) {
+    return json({ ok: false, message: 'Liste pas encore prête : elle est calculée chaque soir à 22 h.' }, 503);
+  }
+
+  if (url.pathname === '/visuels/manquants') {
+    if (request.method !== 'GET') return json({ ok: false, message: 'Méthode non autorisée.' }, 405);
+    const entier = (nom, defaut) => Math.max(0, Number.parseInt(url.searchParams.get(nom), 10) || defaut);
+    const nombre = Math.min(10, entier('nombre', 10));
+    const debut = entier('depuis', 0);
+    const produits = [];
+    let i = debut;
+    while (i < liste.length && produits.length < nombre && i - debut < EXAMEN_MAX) {
+      const lot = liste.slice(i, i + nombre - produits.length);
+      const traites = await Promise.all(lot.map(([ean]) => dejaTraite(env, ean)));
+      lot.forEach(([ean, libelle], n) => { if (!traites[n]) produits.push({ ean, libelle }); });
+      i += lot.length;
+    }
+    return json({ ok: true, produits, suite: i < liste.length ? i : null });
+  }
+
+  const demande = /^\/visuels\/(\d{13})(\.png|\/introuvable)$/.exec(url.pathname);
+  if (!demande) return json({ ok: false, message: 'Adresse inconnue.' }, 404);
+  if (request.method !== 'PUT') return json({ ok: false, message: 'Méthode non autorisée.' }, 405);
+  const [, ean, action] = demande;
+  // La page est ouverte : seuls les produits de la liste sont acceptés, et un
+  // visuel existant n'est jamais remplacé.
+  if (!liste.some(([e]) => e === ean)) return json({ ok: false, message: 'Produit hors liste.' }, 404);
+  if (await env.VISUELS.head(`${ean}.png`)) {
+    return json({ ok: false, message: 'Ce produit a déjà un visuel.' }, 409);
+  }
+  if (action === '.png') {
+    if (Number(request.headers.get('content-length') || 0) > TAILLE_MAX_VISUEL) {
+      return json({ ok: false, message: 'Image trop lourde.' }, 413);
+    }
+    const image = await request.arrayBuffer();
+    if (image.byteLength > TAILLE_MAX_VISUEL
+        || [...new Uint8Array(image.slice(0, 4))].join() !== '137,80,78,71') {
+      return json({ ok: false, message: 'Image refusée.' }, 400);
+    }
+    await env.VISUELS.put(`${ean}.png`, image, { httpMetadata: { contentType: 'image/png' } });
+  } else {
+    await env.VISUELS.put(`introuvables/${ean}`, '');
+  }
+  journaliserClic(request, { file: 'visuels_manquants' }, { ean, action }, null, 'wf');
+  return json({ ok: true });
+}
 
 /**
  * Trace de chaque clic sur un bouton « Lancer » : qui (adresse IP, appareil,
@@ -800,6 +1033,10 @@ export default {
         message: `${workflow.label} lancé ✅ — ${built.detail}.`,
         runsUrl: `${ACTIONS_URL}/${workflow.file}`,
       });
+    }
+
+    if (url.pathname.startsWith('/visuels/') && env.VISUELS && !hiddenWorkflows(env).has('visuels_manquants')) {
+      return routeVisuels(request, env, url);
     }
 
     if (url.pathname !== '/') {

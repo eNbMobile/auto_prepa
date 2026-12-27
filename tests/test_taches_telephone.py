@@ -23,6 +23,7 @@ print("lance", nom, sys.argv[2:] if sys.argv[0].endswith("bootstrap.py") else sy
 assert os.environ["HOME"] == os.getcwd() and "GH_PAT" not in os.environ
 echecs = os.environ.get("ECHECS", "").split()
 assert ("CONSOMMATION_R2_URL" in os.environ) == (nom == "alerte_r2.py")
+assert ("URL_LISTE_VISUELS" in os.environ) == (nom == "collecte_ean.py")
 if nom + ":mail" in echecs: print("  Email envoyé.")
 if nom + ":anticipation" in echecs: print("  Email anticipation envoye.")
 if nom + ":incident" in echecs: print("  Upload Archives/VMS/ échoué : x")

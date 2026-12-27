@@ -7,5 +7,10 @@ compatibility_date = "2024-11-01"
 [observability]
 enabled = true
 
+# Carte « Visuels manquants » : même bucket que le worker « visuels ».
+[[r2_buckets]]
+binding = "VISUELS"
+bucket_name = "visuels"
+
 # Secret à définir après le déploiement (ne jamais le mettre ici en clair) :
 #   wrangler secret put GH_TOKEN

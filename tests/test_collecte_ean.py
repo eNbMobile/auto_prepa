@@ -1,6 +1,9 @@
 """collecte_ean.py avec un faux Drive."""
+import datetime
+import io
 import json
 import re
+import urllib.error
 
 import pytest
 
@@ -18,9 +21,10 @@ class _Req:
 class Drive:
     """Fichiers {id: (nom, parent, contenu)} ; contenu None = dossier."""
 
-    def __init__(self, bons, visuels=(), traites=()):
-        self.f = {"data": ("data", "config", None), "m": ("12_2026", "bdc", None),
-                  "j": ("28_12", "m", None),
+    def __init__(self, bons, visuels=(), traites=(), produits={"0000000000000": ["x", 1]}, jour="28_12/12_2026"):
+        self.f = {"data": ("data", "config", None), "m": (jour[6:], "bdc", None),
+                  "j": (jour[:5], "m", None),
+                  "p": ("produits_commandes.json", "data", json.dumps(produits).encode()),
                   "v": ("visuels_ean.json", "data", json.dumps(list(visuels)).encode()),
                   "t": ("fichiers_traites.json", "data", json.dumps(list(traites)).encode()),
                   **{i: (f"BonDeCommande_{i}.pdf", "j", c) for i, c in bons.items()}}
@@ -81,7 +85,7 @@ def test_seuls_les_nouveaux_bons(lancer, capsys):
     assert visuels == [ancien, {"ean": AUTRE, "bdc_numero": "2", "date_bdc": "28_12/12_2026",
                                 "drive_file_id": "2"}]
     assert traites == ["1", "2"] and "1" not in drive.lus       # le 3 sera repris
-    assert drive.ecrits == ["visuels_ean.json", "fichiers_traites.json"]
+    assert drive.ecrits == ["visuels_ean.json", "fichiers_traites.json", "produits_commandes.json"]
     assert "BonDeCommande" not in capsys.readouterr().out
 
 
@@ -106,3 +110,56 @@ def test_tous_les_bons_en_echec(lancer):
 
 def test_eans():
     assert ce.extraire_eans(f"{EAN} 325-6221-310542 3256221310543") == [EAN, EAN]
+
+
+def _bon(*produits):
+    return "\n".join(f" {q}               {libelle}   dont TVA\n              {ean}" for ean, libelle, q in produits).encode()
+
+
+def test_premier_comptage_puis_liste_envoyee(lancer, monkeypatch, capsys):
+    envois = []
+
+    def ouvrir(req, timeout):
+        envois.append((req.get_method(), json.loads(req.data)))
+        return io.BytesIO(b'{"manquants": 1}')
+    monkeypatch.setattr(ce.urllib.request, "urlopen", ouvrir)
+    monkeypatch.setenv("URL_LISTE_VISUELS", "https://x/liste-visuels?token=secret")
+    ancien = {"ean": "3000000000007", "bdc_numero": "0", "date_bdc": "x", "drive_file_id": "0"}
+    hier = (datetime.date.today() - datetime.timedelta(days=1)).strftime("%d_%m/%m_%Y")
+    bons = {"1": _bon((EAN, "Velouté", 5)),
+            "2": _bon((EAN, "Velouté", 1), (AUTRE, "Pommes", 9), ("2000000000008", "Au poids", 1),
+                      (ce.FRAIS_PREPARATION, "FRAIS", 1))}
+    drive = Drive(bons, [ancien], ["1"], produits={}, jour=hier)
+    lancer(drive)
+    produits = json.loads(drive.f["p"][2])
+    assert produits[EAN] == ["Velouté", 2] and produits[AUTRE] == ["Pommes", 1]   # bons, pas quantités
+    assert envois == [("PUT", [[EAN, "Velouté"], [AUTRE, "Pommes"], ["3000000000007", ""]])]
+    # Passage suivant : un bon déjà lu n'est plus recompté.
+    lancer(drive)
+    assert json.loads(drive.f["p"][2]) == produits and "secret" not in capsys.readouterr().out
+
+
+def test_en_tete_client_jamais_dans_la_liste():
+    etat = ce.Etat.__new__(ce.Etat)
+    telephone = next(t for t in (f"0033612345{n:03d}" for n in range(100)) if ce.valider_ean13(t))
+    texte = (f"Tel : {telephone}\n 12               M. EXEMPLE\n              {EAN}\n"
+             + _bon((AUTRE, "Pommes", 1)).decode())
+    etat.produits, etat.visuels = {}, [{"ean": telephone}]
+    etat.compter(texte, ce.extraire_eans(texte))
+    assert etat.a_illustrer() == [[EAN, ""], [AUTRE, "Pommes"]]
+
+
+def test_bons_anciens_pas_recomptes(lancer):
+    drive = Drive({"1": _bon((EAN, "Velouté", 1))}, traites=["1"], produits={}, jour="01_01/01_2020")
+    lancer(drive)
+    assert "1" not in drive.lus
+
+
+def test_liste_refusee_sans_effet(lancer, monkeypatch, capsys):
+    def refus(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 500, "", {}, None)
+    monkeypatch.setattr(ce.urllib.request, "urlopen", refus)
+    monkeypatch.setenv("URL_LISTE_VISUELS", "https://x/?token=secret")
+    lancer(Drive({}))
+    sortie = capsys.readouterr().out
+    assert "non envoyée (HTTPError 500)" in sortie and "secret" not in sortie
