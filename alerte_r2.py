@@ -13,6 +13,8 @@ meme sous le seuil, pour verifier l'envoi du mail).
 
 Secrets : CLOUDFLARE_API_TOKEN (permission « Account Analytics : Read »),
 CLOUDFLARE_ACCOUNT_ID, GOOGLE_TOKEN_JSON, DRIVE_CONFIG_FOLDER_ID.
+Sur le telephone, CONSOMMATION_R2_URL remplace les deux premiers : le worker
+gmailpush, qui detient le jeton Cloudflare, fait la requete a sa place.
 """
 import base64
 import json
@@ -43,6 +45,7 @@ CLASSE_B = {
     "GetBucketLifecycleConfiguration",
 }
 
+# Meme requete dans cloudflare/gmail-push-worker/src/index.js.
 REQUETE = """
 query($compte: String!, $debut: Time!, $fin: Time!) {
   viewer {
@@ -65,15 +68,17 @@ query($compte: String!, $debut: Time!, $fin: Time!) {
 
 def _consommation(compte, jeton, debut, fin):
     """Consommation R2 de debut a fin : {nom de limite: valeur}."""
-    corps = json.dumps({"query": REQUETE, "variables": {
-        "compte": compte,
-        "debut": debut.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "fin": fin.strftime("%Y-%m-%dT%H:%M:%SZ"),
-    }}).encode()
-    req = urllib.request.Request(
-        "https://api.cloudflare.com/client/v4/graphql", data=corps,
-        headers={"Authorization": f"Bearer {jeton}",
-                 "Content-Type": "application/json"})
+    periode = {"debut": debut.strftime("%Y-%m-%dT%H:%M:%SZ"),
+               "fin": fin.strftime("%Y-%m-%dT%H:%M:%SZ")}
+    entetes = {"Content-Type": "application/json", "User-Agent": "enbmobile-auto-prepa"}
+    url = os.environ.get("CONSOMMATION_R2_URL")
+    if url:
+        corps = periode
+    else:
+        url = "https://api.cloudflare.com/client/v4/graphql"
+        corps = {"query": REQUETE, "variables": {"compte": compte, **periode}}
+        entetes["Authorization"] = f"Bearer {jeton}"
+    req = urllib.request.Request(url, data=json.dumps(corps).encode(), headers=entetes)
     with urllib.request.urlopen(req, timeout=30) as resp:
         rep = json.load(resp)
     if rep.get("errors"):
@@ -121,7 +126,7 @@ def main():
     tester = "--tester" in sys.argv[1:]
     jeton = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
     compte = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
-    if not jeton or not compte:
+    if not os.environ.get("CONSOMMATION_R2_URL") and not (jeton and compte):
         print("ERREUR : CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID manquants.")
         sys.exit(1)
 
