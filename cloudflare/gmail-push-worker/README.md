@@ -84,9 +84,12 @@ chaque run au téléphone avant GitHub :
   Pendant l'attente, la demande est rendue au téléphone à son premier battement.
   Le mail est envoyé par `alerte_telephone.yml`. Un cycle aut_prep pris par le
   téléphone mais resté bloqué 20 min part toujours sur GitHub ;
-- **secours suspendu** (carte « Relais GitHub » de la page `wf`) : téléphone
-  muet, rien n'est lancé sur GitHub et aucun mail ; aut_prep reprend au premier
-  battement du téléphone ou à la réactivation, le reste n'est pas rattrapé.
+- **secours suspendu** (carte « Relais GitHub » de la page `wf`, sans limite ou
+  jusqu'à une heure) : téléphone muet, rien n'est lancé sur GitHub et aucun mail.
+  Tout est rendu au téléphone à son premier battement, sauf les demandes trop
+  anciennes (`AGES_MAX` : 6 h pour l'anticipation et les stocks, 12 h pour la
+  routine du soir, 3 jours pour le reste ; aut_prep : jamais). À la fin de la
+  suspension, les délais du tableau repartent de zéro.
 
 Les workflows que le téléphone sait exécuter (`routine_soir`,
 `ajouter_nomenclature`, `calculer_stocks_insuffisants`, `cumul_ventes_semaine`,

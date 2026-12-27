@@ -24,7 +24,7 @@ def test_confier_au_telephone(monkeypatch, tmp_path):
                            (["incertain", "accepte"], ("1", 2)), (["absent"] * 3, ("0", 3)),
                            (["incertain"] + ["absent"] * 7, ("0", 8)),
                            (["github"], ("0", 1)), (["reporte"], ("1", 1)),
-                           (["suspendu"], ("1", 1)), (["incertain", "github"], ("0", 2))):
+                           (["incertain", "github"], ("0", 2))):
         dossier = tmp_path / str(len(etats)) / (etats[0] + etats[-1])
         dossier.mkdir(parents=True)
         assert _confier(monkeypatch, dossier, etats) == attendu

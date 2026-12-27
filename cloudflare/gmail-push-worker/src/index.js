@@ -57,8 +57,9 @@
  * Téléphone muet : GitHub attend selon la tâche (DELAIS). La demande est gardée
  * par le Debounce, rendue au téléphone à son premier battement, sinon lancée sur
  * GitHub à l'échéance ; un mail prévient (alerte_telephone.yml).
- * La carte « Relais GitHub » du worker wf suspend ce secours : aut_prep attend
- * alors le téléphone sans limite, les autres tâches sont abandonnées. Un échec
+ * La carte « Relais GitHub » du worker wf suspend ce secours, sans limite ou
+ * jusqu'à une heure donnée : toutes les demandes attendent alors le téléphone
+ * (AGES_MAX). Les délais repartent de zéro à la fin de la suspension. Un échec
  * signalé par le téléphone (/secours…) est toujours repassé à GitHub.
  *
  * Déclencheurs planifiés (wrangler.toml) : anticipation du matin, routine
@@ -110,6 +111,14 @@ const LIBELLES = {
   cumul_ventes_semaine: 'Cumul des ventes de la semaine',
   ajouter_nomenclature: 'Ajouter nomenclature',
 };
+// Demande trop vieille pour être utile, comme AGE_MAX_TACHE_S de relais_telephone.py.
+const HEURE_MS = 60 * MINUTE_MS;
+const AGES_MAX = {
+  anticipation_commandes: 6 * HEURE_MS,
+  calculer_stocks_insuffisants: 6 * HEURE_MS,
+  controle_stocks: 6 * HEURE_MS,
+  routine_soir: 12 * HEURE_MS,
+};
 const libelle = (nom) => LIBELLES[nom] || nom;
 const heureParis = (instant) => new Intl.DateTimeFormat('fr-FR', {
   timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit',
@@ -118,9 +127,30 @@ const dateParis = (instant) => new Intl.DateTimeFormat('fr-FR', {
   timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit', year: 'numeric',
 }).format(new Date(instant));
 
-/** Paramètres d'une demande reportée : son jour est fixé, elle peut passer minuit. */
+/** Demande reportée devenue inutile ? Le jour du contrôle (« hier ») change à minuit. */
+function perimee({ nom, recu }, now) {
+  return now - recu > (AGES_MAX[nom] || 72 * HEURE_MS)
+    || (nom === 'controle_stocks' && dateParis(now) !== dateParis(recu));
+}
+
+/** Paramètres d'une demande au moment de la lancer, si elle a passé minuit. */
+function fixerRetard({ nom, inputs, recu }, now) {
+  if (dateParis(now) === dateParis(recu)) return inputs;
+  if (nom === 'anticipation_commandes' && !inputs.date) return { ...inputs, date: dateParis(recu) };
+  // Sans l'étape 3 (livraisons du jour), qui porterait sur le mauvais jour.
+  if (nom === 'routine_soir' && !inputs.date) {
+    return { ...inputs, date: dateParis(recu), etapes: inputs.etapes || '1,2,4,5,6' };
+  }
+  if (nom === 'calculer_stocks_insuffisants' && !inputs.dates) {
+    const [j, m, a] = dateParis(recu).split('/').map(Number);
+    const dates = [...Array(8).keys()].map((n) => dateParis(Date.UTC(a, m - 1, j + n, 12)));
+    return { ...inputs, dates: dates.join(' ') };
+  }
+  return inputs;
+}
+
+/** Paramètres d'une demande reportée dont le jour est fixé dès sa réception. */
 function fixerJour(nom, inputs, now) {
-  const jourMs = 24 * 60 * MINUTE_MS;
   if (inputs.date) return inputs;
   // Comme fixer_jour() de relais_telephone.py.
   if (nom === 'cumul_ventes_semaine') return { ...inputs, date: dateParis(now - 6 * 60 * MINUTE_MS) };
@@ -128,10 +158,7 @@ function fixerJour(nom, inputs, now) {
     const ecart = { "aujourd'hui": 0, demain: 1, 'après-demain': 2 }[inputs.jour];
     // Midi UTC : ajouter des jours reste juste aux changements d'heure.
     const [j, m, a] = dateParis(now).split('/').map(Number);
-    if (ecart !== undefined) return { ...inputs, date: dateParis(Date.UTC(a, m - 1, j, 12) + ecart * jourMs) };
-  }
-  if (nom === 'routine_soir' && dateParis(now) !== dateParis(now + AUTRES.github)) {
-    return { ...inputs, date: dateParis(now) };
+    if (ecart !== undefined) return { ...inputs, date: dateParis(Date.UTC(a, m - 1, j + ecart, 12)) };
   }
   return inputs;
 }
@@ -296,7 +323,7 @@ async function alerter(env, noms, suite) {
   console.log(`mail d'alerte (${taches}) : ${ok ? 'demandé' : 'échec'}`);
 }
 
-/** Téléphone muet : { action: 'github' | 'reporte' | 'suspendu', heure }. */
+/** Téléphone muet : { action: 'github' | 'reporte', heure, suspendu }. */
 async function signalerMuet(env, demande) {
   try {
     return await (await debounce(env).fetch('https://debounce/muet', {
@@ -409,7 +436,9 @@ export class Debounce {
       pending: pending ?? false,
       startedAt: startedAt ?? 0,
       battement: battement ?? 0,
-      suspendu: suspendu ?? false,   // secours GitHub suspendu (carte du worker wf)
+      // Secours GitHub suspendu (carte du worker wf) : false, true, ou heure de fin.
+      suspendu: suspendu === true || suspendu > Date.now(),
+      finSuspension: typeof suspendu === 'number' ? suspendu : null,
       // Run à lancer au retour du téléphone : { mail, github }, heures prévues
       // (mail à null : envoyé). true : ancien format, sans échéance.
       reporte: reporte === true ? { mail: null, github: 0 } : (reporte || null),
@@ -439,31 +468,32 @@ export class Debounce {
     await this.arreter();
   }
 
-  /** Demandes en attente du téléphone : [clé, { nom, chemin, inputs, id, mail, github }]. */
+  /** Demandes en attente du téléphone : [clé, { nom, chemin, inputs, id, recu, mail, github }]. */
   async attentes() {
-    return [...await this.ctx.storage.list({ prefix: 'attente:' })];
+    // Sans `recu` : demande enregistrée par une version précédente.
+    return [...await this.ctx.storage.list({ prefix: 'attente:' })]
+      .map(([cle, a]) => [cle, { ...a, recu: a.recu ?? a.github - AUTRES.github }]);
   }
 
   /** Règle l'unique alarme sur la prochaine échéance (garde-fou, mail, GitHub). */
   async programmer() {
     const e = await this.etat();
     const echeances = [];
+    if (e.finSuspension) echeances.push(e.finSuspension);
     if (e.inFlight) echeances.push(e.startedAt + DELAI_BLOCAGE_MS);
     else if (e.reporte && !e.suspendu) echeances.push(e.reporte.mail ?? e.reporte.github, e.reporte.github);
-    for (const [, a] of await this.attentes()) {
-      echeances.push(a.github);
-      if (a.mail !== null && !e.suspendu) echeances.push(a.mail);
+    for (const [, a] of e.suspendu ? [] : await this.attentes()) {
+      echeances.push(a.github, a.mail ?? a.github);
     }
     if (echeances.length) await this.ctx.storage.setAlarm(Math.max(Date.now(), Math.min(...echeances)));
     else await this.ctx.storage.deleteAlarm();
   }
 
   /** Demande que le téléphone muet n'a pas prise : GitHub tout de suite, ou attente. */
-  async muet({ nom, chemin, inputs, id }, suspendu) {
-    if (suspendu) return { action: 'suspendu' };
+  async muet({ nom, chemin, inputs, id }, { suspendu, finSuspension }) {
     const now = Date.now();
     const regle = delais(nom);
-    if (!regle.github) {
+    if (!regle.github && !suspendu) {
       if (regle.mail !== undefined) await alerter(this.env, [nom], 'GitHub prend le relais tout de suite.');
       return { action: 'github' };
     }
@@ -472,16 +502,43 @@ export class Debounce {
     const fixes = fixerJour(nom, Object.fromEntries(textes), now);
     // Même demande déjà en attente (bouton recliqué) : une seule exécution.
     const deja = (await this.attentes()).find(([, a]) => a.nom === nom
-      && JSON.stringify(a.inputs) === JSON.stringify(fixes));
+      && JSON.stringify(a.inputs) === JSON.stringify(fixes)
+      && dateParis(a.recu) === dateParis(now));
     const attente = deja ? deja[1] : {
       nom, chemin, inputs: fixes, id: id || crypto.randomUUID(),
-      mail: now + regle.mail, github: now + regle.github,
+      recu: now, mail: regle.mail === undefined ? null : now + regle.mail, github: now + regle.github,
     };
     if (!deja) {
       await this.ctx.storage.put(`attente:${attente.id}`, attente);
       await this.programmer();
     }
+    if (suspendu) return { action: 'reporte', suspendu, fin: finSuspension };
     return { action: 'reporte', heure: heureParis(attente.github) };
+  }
+
+  /** Relais de nouveau actif : le téléphone a tout le délai prévu pour revenir. */
+  async finirSuspension() {
+    const now = Date.now();
+    await this.ctx.storage.put('suspendu', false);
+    const { reporte } = await this.etat();
+    const nouvelles = (nom) => {
+      const { mail, github } = delais(nom);
+      return { mail: mail === undefined ? null : now + mail, github: now + github };
+    };
+    if (reporte) await this.ctx.storage.put('reporte', nouvelles('auto_prepa'));
+    for (const [cle, a] of await this.attentes()) {
+      await this.ctx.storage.put(cle, { ...a, ...nouvelles(a.nom) });
+    }
+    console.log('relais GitHub actif');
+  }
+
+  /** Lance sur GitHub une demande en attente, déjà retirée de la file. */
+  async passerAGithub(cle, a) {
+    const now = Date.now();
+    const secours = a.chemin.startsWith('/tache/') ? { secours: 'true' } : {};
+    const ok = await lancer(this.env, `${a.nom}.yml`, { ...fixerRetard(a, now), ...secours }).catch(() => false);
+    console.log(`${a.nom} reporté → GitHub : ${ok ? 'ok' : 'échec'}`);
+    if (!ok) await this.ctx.storage.put(cle, { ...a, mail: null, github: now + MINUTE_MS });
   }
 
   /** Téléphone de retour : lui rend ce qui l'attend. S'arrête s'il est encore muet. */
@@ -498,10 +555,14 @@ export class Debounce {
     for (const [cle, a] of await this.attentes()) {
       // Retirée avant l'essai : jamais proposée deux fois en même temps.
       if (!await this.ctx.storage.delete(cle)) continue;
-      const etat = await proposer(this.env, a.chemin, a.inputs, a.id);
+      if (perimee(a, Date.now())) {
+        console.log(`${a.nom} : demande trop ancienne, abandonnée`);
+        continue;
+      }
+      const etat = await proposer(this.env, a.chemin, fixerRetard(a, Date.now()), a.id);
       console.log(`${a.nom} reporté, proposé au téléphone : ${etat}`);
       if (etat === 'refuse') {
-        await this.ctx.storage.put(cle, { ...a, mail: null, github: 0 });
+        await this.passerAGithub(cle, a);
       } else if (etat === 'incertain' && !a.chemin.startsWith('/tache/')) {
         // Sans identifiant côté téléphone, la rejouer pourrait l'appliquer deux fois.
         await alerter(this.env, [a.nom], "Le téléphone n'a pas confirmé la demande : "
@@ -531,18 +592,16 @@ export class Debounce {
         await this.ctx.storage.put('reporte', { ...e.reporte, mail: null });
       }
     }
-    for (const [cle, a] of await this.attentes()) {
+    for (const [cle, a] of e.suspendu ? [] : await this.attentes()) {
       if (now >= a.github) {
         if (!await this.ctx.storage.delete(cle)) continue;
-        if (e.suspendu && a.github) {
-          console.log(`${a.nom} : relais GitHub suspendu → abandonné`);
+        if (perimee(a, now)) {
+          console.log(`${a.nom} : demande trop ancienne, abandonnée`);
           continue;
         }
-        const secours = a.chemin.startsWith('/tache/') ? { secours: 'true' } : {};
-        const ok = await lancer(this.env, `${a.nom}.yml`, { ...a.inputs, ...secours }).catch(() => false);
-        console.log(`${a.nom} reporté → GitHub : ${ok ? 'ok' : 'échec'}`);
-        if (!ok) await this.ctx.storage.put(cle, { ...a, mail: null, github: now + MINUTE_MS });
-      } else if (a.mail !== null && now >= a.mail && !e.suspendu) {
+        if (a.mail !== null) await alerter(this.env, [a.nom], 'GitHub prend le relais tout de suite.');
+        await this.passerAGithub(cle, a);
+      } else if (a.mail !== null && now >= a.mail) {
         alertes.push(a);
         await this.ctx.storage.put(cle, { ...a, mail: null });
       }
@@ -605,17 +664,24 @@ export class Debounce {
 
     // Téléphone muet, signalé par ce worker ou par wf / wf2 (cartes).
     if (url.pathname === '/muet') {
-      return Response.json(await this.muet(await request.json(), e.suspendu));
+      return Response.json(await this.muet(await request.json(), e));
     }
 
-    // Carte « Relais GitHub » (worker wf) : GET = état, POST { suspendu } = réglage.
+    // Carte « Relais GitHub » (worker wf) : GET = état, POST { suspendu, fin } =
+    // réglage (fin : heure de reprise en ms, ou null).
     if (url.pathname === '/relais') {
-      if (request.method !== 'POST') return Response.json({ suspendu: e.suspendu });
-      const suspendu = (await request.json()).suspendu === true;
-      await this.ctx.storage.put('suspendu', suspendu);
-      console.log(`relais GitHub ${suspendu ? 'suspendu' : 'actif'}`);
-      await this.programmer();
-      return Response.json({ suspendu });
+      if (request.method === 'POST') {
+        const { suspendu, fin } = await request.json();
+        if (suspendu) {
+          await this.ctx.storage.put('suspendu', fin || true);
+          console.log(`relais GitHub suspendu ${fin ? `jusqu'à ${heureParis(fin)}` : 'sans limite'}`);
+        } else if (e.suspendu) {
+          await this.finirSuspension();
+        }
+        await this.programmer();
+      }
+      const { suspendu, finSuspension } = await this.etat();
+      return Response.json({ suspendu, fin: suspendu ? finSuspension : null });
     }
 
     if (url.pathname === '/termine') {
@@ -642,6 +708,8 @@ export class Debounce {
    * plus d'email derrière pour forcer une réévaluation de l'état.
    */
   async alarm() {
+    const { suspendu, finSuspension } = await this.etat();
+    if (finSuspension && !suspendu) await this.finirSuspension();
     if (await this.ctx.storage.get('retour')) {
       await this.ctx.storage.delete('retour');
       await this.rendreAuTelephone();
@@ -839,7 +907,7 @@ export default {
         delete inputsTache.secours;
         const id = String(corps.id || '');
         let etat = await confierTache(env, nom, inputsTache, id);
-        // Muet : 'github' (le workflow continue), 'reporte' ou 'suspendu' (il s'arrête).
+        // Muet : 'github' (le workflow continue) ou 'reporte' (il s'arrête).
         if (etat === 'absent' || (etat === 'incertain' && delais(nom).github)) {
           etat = (await signalerMuet(env, { nom, chemin: `/tache/${nom}`, inputs: inputsTache, id })).action;
         }

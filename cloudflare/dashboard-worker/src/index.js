@@ -308,7 +308,7 @@ async function confierAuTelephone(env, chemin, inputs) {
 
 /**
  * Téléphone muet : le worker gmailpush décide (DELAIS) et garde la demande si
- * GitHub doit attendre. { action: 'github' | 'reporte' | 'suspendu', heure }.
+ * GitHub doit attendre. { action: 'github' | 'reporte', heure, suspendu, fin }.
  */
 async function signalerMuet(env, workflow, inputs) {
   try {
@@ -329,17 +329,46 @@ async function signalerMuet(env, workflow, inputs) {
 /**
  * Relais GitHub quand le téléphone ne répond pas : l'état est gardé par le
  * Durable Object du worker gmailpush, qui l'applique aussi à ses lancements.
- * Sans `suspendu` : lecture. Lève une erreur si l'état est inaccessible.
+ * Sans `reglage` ({ suspendu, fin }) : lecture. Lève une erreur si l'état est
+ * inaccessible.
  */
-async function relaisGithub(env, suspendu) {
+async function relaisGithub(env, reglage) {
   const objet = env.DEBOUNCE.get(env.DEBOUNCE.idFromName('unique'));
-  const reponse = await objet.fetch('https://debounce/relais', suspendu === undefined
-    ? {} : { method: 'POST', body: JSON.stringify({ suspendu }) });
+  const reponse = await objet.fetch('https://debounce/relais', reglage
+    ? { method: 'POST', body: JSON.stringify(reglage) } : {});
   if (!reponse.ok) throw new Error(`HTTP ${reponse.status}`);
-  return (await reponse.json()).suspendu === true;
+  const { suspendu, fin } = await reponse.json();
+  return { suspendu: suspendu === true, fin: fin ? texteHeure(fin) : null };
 }
 
-/** Carte « Relais GitHub » : GET = état, POST { suspendu } = suspendre ou réactiver. */
+/** « à 20:30 », ou « au lundi 28/12 à 06:00 » si ce n'est pas aujourd'hui (Paris). */
+function texteHeure(instant) {
+  const format = (options) => new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', ...options })
+    .format(new Date(instant));
+  const heure = format({ hour: '2-digit', minute: '2-digit' });
+  const { y, m, d } = parisYMD(new Date(instant));
+  if (formatDDMMYYYY(y, m, d) === parisDateShifted(0)) return `à ${heure}`;
+  return `au ${format({ weekday: 'long' })} ${format({ day: '2-digit', month: '2-digit' })} à ${heure}`;
+}
+
+/** Fin de suspension choisie sur la carte (ms), null = sans limite. */
+function finSuspension({ mode, heure }) {
+  if (mode === 'sans') return null;
+  if (/^(30|60|120|180|240|360|480|720)$/.test(mode)) return Date.now() + Number(mode) * 60000;
+  if (mode !== 'heure' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(heure)) throw new Error('Heure invalide (HH:MM).');
+  // Prochaine fois qu'il sera cette heure à Paris, changements d'heure compris.
+  const horloge = new Intl.DateTimeFormat('fr-FR', {
+    timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit',
+  });
+  const minute = Math.floor(Date.now() / 60000);
+  for (let i = 1; i <= 26 * 60; i++) {
+    const instant = (minute + i) * 60000;
+    if (horloge.format(new Date(instant)) === heure) return instant;
+  }
+  throw new Error('Heure invalide.');
+}
+
+/** Carte « Relais GitHub » : GET = état, POST { suspendu, mode, heure } = suspendre ou réactiver. */
 async function routeRelais(request, env) {
   if (!['GET', 'POST'].includes(request.method)) {
     return json({ ok: false, message: 'Méthode non autorisée.' }, 405);
@@ -350,12 +379,18 @@ async function routeRelais(request, env) {
     if (!corps || typeof corps.suspendu !== 'boolean') {
       return json({ ok: false, message: 'Requête invalide.' }, 400);
     }
-    demande = corps.suspendu;
+    try {
+      demande = corps.suspendu
+        ? { suspendu: true, fin: finSuspension({ mode: String(corps.mode ?? 'sans'), heure: String(corps.heure ?? '') }) }
+        : { suspendu: false };
+    } catch (err) {
+      return json({ ok: false, message: err.message }, 400);
+    }
   }
   try {
-    const suspendu = await relaisGithub(env, demande);
-    if (demande !== undefined) journaliserClic(request, { file: 'relais_github' }, { suspendu }, null, 'wf');
-    return json({ ok: true, suspendu });
+    const etat = await relaisGithub(env, demande);
+    if (demande) journaliserClic(request, { file: 'relais_github' }, etat, null, 'wf');
+    return json({ ok: true, ...etat });
   } catch (err) {
     console.log(`relais GitHub : ${err && err.message}`);
     return json({ ok: false, message: 'État du relais inaccessible. Réessaie.' }, 502);
@@ -424,7 +459,7 @@ const PAGE = `<!doctype html>
   .card .hint { margin: 0 0 14px; color: var(--muted); font-size: 0.88rem; }
   .fields { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
   label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 4px; }
-  select, input[type=text] {
+  select, input[type=text], input[type=time] {
     font: inherit;
     padding: 8px 10px;
     border-radius: 8px;
@@ -485,7 +520,7 @@ const PAGE = `<!doctype html>
   }
   @media (max-width: 520px) {
     .fields { flex-direction: column; align-items: stretch; }
-    select, input[type=text], button { width: 100%; }
+    select, input[type=text], input[type=time], button { width: 100%; }
   }
 </style>
 </head>
@@ -698,9 +733,33 @@ const PAGE = `<!doctype html>
       <h2>Relais GitHub</h2>
       <p class="hint">Quand le téléphone ne répond pas, GitHub prend le relais : tout de suite pour
         l'anticipation et les stocks, après 15 min pour les commandes, 1 h pour le reste. Suspendu, il
-        ne lance plus rien : les commandes attendent le téléphone, le reste n'est pas rattrapé.</p>
-      <button type="button" id="rg-bouton" disabled>Suspendre le relais</button>
-      <p class="status" id="rg-status" role="status">Lecture de l'état…</p>
+        ne lance plus rien : tout attend le retour du téléphone.</p>
+      <form id="rg-form">
+        <div class="fields">
+          <div class="field">
+            <label for="rg-mode">Suspendre</label>
+            <select id="rg-mode" name="mode">
+              <option value="sans" selected>Sans limite</option>
+              <option value="heure">Jusqu'à une heure…</option>
+              <option value="30">Pendant 30 min</option>
+              <option value="60">Pendant 1 h</option>
+              <option value="120">Pendant 2 h</option>
+              <option value="180">Pendant 3 h</option>
+              <option value="240">Pendant 4 h</option>
+              <option value="360">Pendant 6 h</option>
+              <option value="480">Pendant 8 h</option>
+              <option value="720">Pendant 12 h</option>
+            </select>
+          </div>
+          <div class="field date-wrap" id="rg-heure-bloc" hidden>
+            <label for="rg-heure">Heure de fin</label>
+            <input type="time" id="rg-heure" name="heure">
+          </div>
+          <button type="submit" id="rg-bouton" disabled>Suspendre le relais</button>
+          <button type="button" id="rg-reactiver" hidden>Réactiver le relais</button>
+        </div>
+        <p class="status" id="rg-status" role="status">Lecture de l'état…</p>
+      </form>
     </section>
 <!--fin-cartes-->
   </div>
@@ -788,33 +847,49 @@ document.querySelectorAll('form[data-workflow]').forEach((form) => {
 (() => {
   const bouton = document.getElementById('rg-bouton');
   if (!bouton) return;
+  const reactiver = document.getElementById('rg-reactiver');
+  const mode = document.getElementById('rg-mode');
+  const heure = document.getElementById('rg-heure');
   const statut = document.getElementById('rg-status');
   let suspendu = null;
 
-  async function appeler(options) {
-    bouton.disabled = true;
+  mode.addEventListener('change', () => {
+    const choisie = mode.value === 'heure';
+    document.getElementById('rg-heure-bloc').hidden = !choisie;
+    heure.required = choisie;
+  });
+
+  async function appeler(demande) {
+    bouton.disabled = reactiver.disabled = true;
     try {
-      const reponse = await fetch('/relais-github', options);
+      const reponse = await fetch('/relais-github', demande && {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(demande),
+      });
       const data = await reponse.json();
       if (!data.ok) throw new Error(data.message);
       suspendu = data.suspendu;
-      bouton.textContent = suspendu ? 'Réactiver le relais' : 'Suspendre le relais';
+      bouton.textContent = suspendu ? 'Modifier la durée' : 'Suspendre le relais';
+      reactiver.hidden = !suspendu;
       statut.className = 'status ' + (suspendu ? 'ko' : 'ok');
-      statut.textContent = suspendu ? 'Relais suspendu ⏸️' : 'Relais actif ✅';
+      statut.textContent = !suspendu ? 'Relais actif ✅'
+        : data.fin ? "Relais suspendu jusqu'" + data.fin + ' ⏸️'
+          : "Relais suspendu jusqu'à ce que tu le réactives ⏸️";
     } catch (err) {
       if (suspendu === null) bouton.textContent = 'Réessayer';
       statut.className = 'status ko';
       statut.textContent = err.message || 'Impossible de contacter le serveur. Réessaie.';
     } finally {
-      bouton.disabled = false;
+      bouton.disabled = reactiver.disabled = false;
     }
   }
 
-  bouton.addEventListener('click', () => appeler(suspendu === null ? undefined : {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ suspendu: !suspendu }),
-  }));
+  document.getElementById('rg-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    appeler(suspendu === null ? undefined : { suspendu: true, mode: mode.value, heure: heure.value });
+  });
+  reactiver.addEventListener('click', () => appeler({ suspendu: false }));
   appeler();
 })();
 
@@ -1174,19 +1249,13 @@ export default {
         const etat = await confierAuTelephone(env, workflow.cheminTelephone, built.inputs);
         const muet = etat === 'absent' ? await signalerMuet(env, workflow, built.inputs) : {};
         if (muet.action === 'reporte') {
-          journaliserClic(request, workflow, built.inputs, null, `reporté (GitHub à ${muet.heure})`);
+          const suite = muet.suspendu ? 'relais GitHub suspendu' : `ou sur GitHub à ${muet.heure}`;
+          journaliserClic(request, workflow, built.inputs, null, `reporté (${suite})`);
           return json({
             ok: true,
-            message: `Le téléphone ne répond pas : ${workflow.label} sera lancé dès son retour, `
-              + `ou sur GitHub à ${muet.heure} ⏳ — ${built.detail}.`,
+            message: `Le téléphone ne répond pas : ${workflow.label} sera lancé dès son retour `
+              + `(${suite}) ⏳ — ${built.detail}.`,
           });
-        }
-        if (muet.action === 'suspendu') {
-          journaliserClic(request, workflow, built.inputs, null, 'aucun (relais GitHub suspendu)');
-          return json({
-            ok: false,
-            message: 'Le téléphone ne répond pas et le relais GitHub est suspendu : rien n\'a été lancé.',
-          }, 503);
         }
         if (etat === 'accepte' || etat === 'incertain') {
           journaliserClic(request, workflow, built.inputs, null, `telephone (${etat})`);
