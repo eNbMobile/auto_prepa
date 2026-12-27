@@ -11,7 +11,7 @@ RACINE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INTERDITS = re.compile(
     r"^(nom|prenom|prénom|nom_complet|nom_val|prenom_val|nom_up|prenom_up|civilite|"
     r"client|destinataire|destinataire_2|destinataire_cc|email|EMAIL_DESTINATAIRE|"
-    r"EMAIL_COPIE_STOCK|EMAIL_ANTICIPATION|EMAIL_ANTICIPATION_2)$")
+    r"EMAIL_COPIE_STOCK|EMAIL_TECHNIQUE|EMAIL_ANTICIPATION|EMAIL_ANTICIPATION_2)$")
 # Fichiers ou `nom` designe un nom de fichier Drive, jamais une personne.
 NOM_FICHIER = {"adresses_inconnues.py", "controle_stocks.py",
                "upload_config.py", "auto_prepa.py"}
