@@ -647,6 +647,31 @@ export default {
       return new Response(null, { status: 201 });
     }
 
+    // Produits du plus au moins commandé (collecte_ean.py) : ceux sans visuel
+    // sont gardés pour la carte « Visuels manquants » du worker wf. Une clé
+    // avec « / » n'est jamais servie par le worker public « visuels ».
+    if (url.pathname === '/liste-visuels') {
+      if (request.method !== 'PUT') return new Response('Method not allowed', { status: 405 });
+      let produits = null;
+      try { produits = await request.json(); } catch {}
+      if (!Array.isArray(produits) || !produits.length
+          || !produits.every((p) => Array.isArray(p) && /^\d{13}$/.test(p[0]) && typeof p[1] === 'string')) {
+        return new Response('Bad request', { status: 400 });
+      }
+      const presents = new Set();
+      let page = {};
+      do {
+        page = await env.VISUELS.list({ cursor: page.cursor });
+        for (const objet of page.objects) presents.add(objet.key);
+      } while (page.truncated);
+      const manquants = produits.filter(([ean]) => !presents.has(`${ean}.png`)
+        && !presents.has(`introuvables/${ean}`));
+      await env.VISUELS.put('config/visuels_manquants.json', JSON.stringify(manquants),
+        { httpMetadata: { contentType: 'application/json' } });
+      console.log(`visuels manquants : ${manquants.length} sur ${produits.length}`);
+      return Response.json({ manquants: manquants.length });
+    }
+
     return new Response('Not found', { status: 404 });
   },
 

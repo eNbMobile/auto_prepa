@@ -3,14 +3,23 @@
 dans data/visuels_ean.json (dossier Drive de config). data/fichiers_traites.json
 retient les bons déjà lus : seuls les nouveaux sont téléchargés.
 
+data/produits_commandes.json compte les bons où figure chaque produit, avec son
+libellé (premier passage : bons des 14 derniers jours). La liste des produits,
+du plus commandé au moins commandé, est envoyée au worker gmailpush
+(URL_LISTE_VISUELS), qui garde ceux sans visuel pour la carte « Visuels
+manquants » du tableau de bord.
+
 Logs publics sur GitHub : ni numéro de commande, ni identifiant Drive.
 """
+import datetime
 import io
 import json
+import os
 import re
 import subprocess
 import sys
 import time
+import urllib.request
 
 from googleapiclient.http import MediaIoBaseUpload
 
@@ -19,6 +28,8 @@ import envoi_morceaux
 
 DOSSIER = "application/vnd.google-apps.folder"
 ECART_SAUVEGARDES_S = 5 * 60   # rien n'est à refaire si le premier passage est long
+JOURS_INITIAUX = 14
+FRAIS_PREPARATION = "3368958467793"
 
 
 def lister(svc, q):
@@ -56,8 +67,22 @@ def lire_pdf(contenu):
     return r.stdout.decode("utf-8", errors="replace")
 
 
+def au_poids(ean):
+    """La fin de ces codes varie avec le prix : pas de visuel possible."""
+    return ean.startswith(("2", "02"))
+
+
+def recent(jour, mois):
+    """Dossier JJ_MM de MM_AAAA dans les JOURS_INITIAUX derniers jours ?"""
+    try:
+        d = datetime.date(int(mois[3:]), int(jour[3:]), int(jour[:2]))
+    except ValueError:
+        return False
+    return (datetime.date.today() - d).days <= JOURS_INITIAUX
+
+
 class Etat:
-    """Les deux fichiers JSON du dossier data/ et leur sauvegarde."""
+    """Les fichiers JSON du dossier data/ et leur sauvegarde."""
 
     def __init__(self, svc):
         self.svc = svc
@@ -69,6 +94,9 @@ class Etat:
         self.ids = {}
         self.visuels = self._charger("visuels_ean.json")
         self.traites = self._charger("fichiers_traites.json")
+        # {ean: [libellé, nombre de bons]}
+        self.produits = self._charger("produits_commandes.json") or {}
+        self.premier_comptage = not self.produits
         self.eans = {e["ean"] for e in self.visuels}
         self.deja_lus = set(self.traites)
         self.sauves = len(self.visuels), len(self.traites)
@@ -103,6 +131,21 @@ class Etat:
         self.deja_lus.add(pdf["id"])
         self.traites.append(pdf["id"])
 
+    def compter(self, texte, eans):
+        libelles = cs.extraire_ventes_pdf(texte, None)[1]
+        for ean in set(eans):
+            produit = self.produits.setdefault(ean, ["", 0])
+            produit[0] = libelles.get(ean) or produit[0]
+            produit[1] += 1
+
+    def a_illustrer(self):
+        """[[ean, libellé]] du plus commandé au moins commandé, puis les
+        produits plus anciens, sans libellé."""
+        tries = sorted(self.produits, key=lambda e: -self.produits[e][1])
+        anciens = [e["ean"] for e in reversed(self.visuels) if e["ean"] not in self.produits]
+        return [[e, self.produits.get(e, [""])[0]] for e in tries + anciens
+                if not au_poids(e) and e != FRAIS_PREPARATION]
+
     def sauvegarder(self):
         # Les EAN d'abord : un bon n'est noté lu qu'une fois les siens enregistrés.
         visuels, traites = self.sauves
@@ -112,6 +155,21 @@ class Etat:
             self._ecrire("fichiers_traites.json", json.dumps(self.traites))
         self.sauves = len(self.visuels), len(self.traites)
         self.quand = time.time()
+
+
+def publier_liste(produits):
+    """Un échec ne concerne que la carte du tableau de bord : liste de la veille."""
+    url = os.environ.get("URL_LISTE_VISUELS")
+    if not url:
+        return
+    try:
+        req = urllib.request.Request(url, data=json.dumps(produits, ensure_ascii=False).encode(),
+                                     method="PUT", headers={"Content-Type": "application/json",
+                                                            "User-Agent": "enbmobile-auto-prepa"})
+        with urllib.request.urlopen(req, timeout=120) as rep:
+            print(f"Visuels manquants : {json.load(rep)['manquants']} produit(s) sur {len(produits)}")
+    except Exception as e:   # sans le message : l'URL porte le jeton
+        print(f"Liste des visuels manquants non envoyée ({type(e).__name__} {getattr(e, 'code', '')})")
 
 
 def main():
@@ -127,13 +185,18 @@ def main():
             for jour in lister(svc, f"'{mois['id']}' in parents and mimeType='{DOSSIER}'"):
                 for pdf in lister(svc, f"'{jour['id']}' in parents and mimeType='application/pdf'"
                                        " and name contains 'BonDeCommande'"):
-                    if pdf["id"] in etat.deja_lus:
+                    nouveau = pdf["id"] not in etat.deja_lus
+                    if not nouveau and not (etat.premier_comptage and recent(jour["name"], mois["name"])):
                         continue
                     try:
-                        eans = extraire_eans(lire_pdf(telecharger(svc, pdf["id"])))
+                        texte = lire_pdf(telecharger(svc, pdf["id"]))
+                        eans = extraire_eans(texte)
+                        etat.compter(texte, eans)
                     except Exception as e:   # non noté lu : repris au prochain passage
                         erreurs += 1
                         print(f"  bon non lu ({type(e).__name__})")
+                        continue
+                    if not nouveau:
                         continue
                     etat.ajouter(pdf, jour["name"], mois["name"], eans)
                     lus += 1
@@ -141,6 +204,9 @@ def main():
                         etat.sauvegarder()
     finally:
         etat.sauvegarder()
+    if lus or etat.premier_comptage:
+        etat._ecrire("produits_commandes.json", json.dumps(etat.produits, ensure_ascii=False))
+    publier_liste(etat.a_illustrer())
     print(f"{lus} nouveau(x) bon(s) lu(s), {erreurs} en erreur, "
           f"{len(etat.visuels) - avant} nouvel(s) EAN")
     if erreurs and not lus:

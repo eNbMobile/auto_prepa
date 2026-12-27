@@ -70,6 +70,7 @@ jobs:
           DRIVE_CONFIG_FOLDER_ID: ${{ secrets.DRIVE_CONFIG_FOLDER_ID }}
           BOOTSTRAP_LOCAL: "1"
           WORK_DIR: "v 4.0.0"
+          URL_LISTE_VISUELS: https://gmailpush.coopu.workers.dev/liste-visuels?token=${{ secrets.GMAIL_PUSH_TOKEN }}
         run: python3 bootstrap.py collecte_ean.py
 
       - name: Mettre à jour GOOGLE_TOKEN_JSON si rafraîchi

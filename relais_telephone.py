@@ -1187,6 +1187,8 @@ def executer_tache(nom, chemin):
                 # Le worker lit la consommation : le jeton Cloudflare reste chez lui.
                 env_etape = ({**env, "CONSOMMATION_R2_URL": url_worker("/consommation-r2")}
                              if args and args[0] == "alerte_r2.py" else env)
+                if nom == "collecte_ean":   # liste de la carte « Visuels manquants »
+                    env_etape = {**env, "URL_LISTE_VISUELS": url_worker("/liste-visuels")}
                 mail, incidents = threading.Event(), []
 
                 def sur_ligne(ligne):
