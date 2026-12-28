@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 """Surveillance de la batterie du téléphone (relais_telephone.py).
 
-Le relais lit la batterie toutes les 5 min (Termux:API) et envoie un mail
-technique, une seule fois par incident, quand :
-  - le téléphone est débranché ;
-  - le niveau descend à 30 %, puis à 15 % ;
-  - la batterie chauffe (45 °C) ;
-  - la batterie est illisible (Termux:API absent ou bloqué).
+Le relais lit la batterie toutes les 15 min (Termux:API) et envoie un mail
+technique, une seule fois par incident, quand le niveau descend à 40 % ou que
+la batterie chauffe (45 °C). Débranché n'est pas un incident : la prise est
+programmable et ne charge que pendant les heures creuses.
 Lancé comme script, envoie le mail. Variables : SUJET, TEXTE."""
 import json
 import os
@@ -16,25 +14,15 @@ import sys
 
 DELAI_LECTURE_S = 20
 # Seuil d'alerte, et seuil à repasser avant une nouvelle alerte.
-NIVEAU_FAIBLE = (30, 40)
-NIVEAU_CRITIQUE = (15, 25)
+NIVEAU_FAIBLE = (40, 50)
 CHAUDE = (45.0, 42.0)
-# Lectures consécutives avant l'alerte (défaut 2 : ignore un débranchement bref).
-LECTURES = {"illisible": 3}
 LIBELLES = {
-    "debranche": "téléphone débranché",
     "faible": f"niveau à {NIVEAU_FAIBLE[0]} % ou moins",
-    "critique": f"niveau à {NIVEAU_CRITIQUE[0]} % ou moins",
     "chaude": "batterie trop chaude",
-    "illisible": "surveillance impossible",
 }
 CONSEILS = {
-    "debranche": "Vérifier la prise, le câble et le chargeur.",
-    "faible": "Vérifier que le téléphone charge bien.",
-    "critique": "Le téléphone va s'éteindre : GitHub prendra alors le relais.",
+    "faible": "Vérifier la prise programmable, le câble et le chargeur.",
     "chaude": "Éloigner le téléphone de toute source de chaleur et l'aérer.",
-    "illisible": "Vérifier que l'application Termux:API (F-Droid) est installée, "
-                 "puis « pkg install termux-api » dans Termux.",
 }
 
 
@@ -81,12 +69,11 @@ def decrire(mesure):
 def motifs(mesure, signales):
     """Incidents en cours. signales : ceux déjà annoncés, qui ne cessent qu'au
     second seuil (pas de mails à répétition autour du premier)."""
-    if mesure is None:   # on ne sait rien du reste : inchangé
-        return {"illisible"} | set(signales)
-    actifs = set() if mesure["branche"] else {"debranche"}
-    for nom, (alerte, retour) in (("faible", NIVEAU_FAIBLE), ("critique", NIVEAU_CRITIQUE)):
-        if mesure["niveau"] <= (retour if nom in signales else alerte):
-            actifs.add(nom)
+    if mesure is None:   # illisible : inchangé
+        return set(signales)
+    actifs = set()
+    if mesure["niveau"] <= NIVEAU_FAIBLE["faible" in signales]:
+        actifs.add("faible")
     if mesure["surchauffe"] or mesure["temperature"] >= CHAUDE["chaude" in signales]:
         actifs.add("chaude")
     return actifs
@@ -98,7 +85,6 @@ class Suivi:
 
     def __init__(self, chemin):
         self._chemin = chemin
-        self._compte = {}
         try:
             with open(chemin, encoding="utf-8") as f:
                 self.signales = set(json.load(f)) & set(LIBELLES)
@@ -117,13 +103,11 @@ class Suivi:
     def analyser(self, mesure):
         """(incidents à annoncer, incidents terminés)."""
         actifs = motifs(mesure, self.signales)
-        self._compte = {m: self._compte.get(m, 0) + 1 for m in actifs}
         finis = self.signales - actifs
         if finis:
             self.signales -= finis
             self._enregistrer()
-        nouveaux = [m for m in LIBELLES if m in actifs - self.signales
-                    and self._compte[m] >= LECTURES.get(m, 2)]
+        nouveaux = [m for m in LIBELLES if m in actifs - self.signales]
         return nouveaux, [m for m in LIBELLES if m in finis]
 
     def annonces(self, noms):

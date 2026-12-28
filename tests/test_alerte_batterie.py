@@ -65,40 +65,37 @@ def relais(tmp_path, monkeypatch):
     return r
 
 
-def test_debranche_un_seul_mail_par_incident(relais):
-    assert relais.lire(mesure(), 5) == []
-    assert relais.lire(mesure(branche=False)) == []        # bref : ignoré
-    assert relais.lire(mesure()) == []
-    assert len(relais.lire(mesure(branche=False), 5)) == 1
-    relais.redemarrer()
+def test_debranche_sans_mail(relais):
     assert relais.lire(mesure(branche=False), 5) == []
-    relais.lire(mesure())
-    assert len(relais.lire(mesure(branche=False), 2)) == 1
 
 
-def test_niveaux_et_temperature(relais):
-    assert "30 %" in relais.lire(mesure(30), 3)[0]
-    assert relais.lire(mesure(35), 2) + relais.lire(mesure(29), 3) == []   # autour du seuil
-    assert "15 %" in relais.lire(mesure(12), 3)[0]
+def test_niveau_bas_un_seul_mail_par_incident(relais):
+    assert relais.lire(mesure(41, False), 3) == []
+    assert relais.lire(mesure(40, False), 3) == ["Batterie du téléphone : niveau à 40 % ou moins"]
+    relais.redemarrer()
+    assert relais.lire(mesure(10, False), 3) + relais.lire(mesure(45)) + relais.lire(mesure(39)) == []
     relais.lire(mesure(80))
-    assert len(relais.lire(mesure(30), 3)) == 1
-    relais.lire(mesure())
+    assert len(relais.lire(mesure(40, False), 3)) == 1
+
+
+def test_surchauffe(relais):
+    assert relais.lire(mesure(temperature=44.9)) == []
     assert "chaude" in relais.lire(mesure(temperature=45), 3)[0]
     assert relais.lire(mesure(temperature=43)) + relais.lire(mesure(temperature=46), 3) == []
+    relais.lire(mesure())
+    assert len(relais.lire(mesure(surchauffe=True), 3)) == 1
 
 
-def test_illisible_puis_retour(relais):
-    relais.lire(mesure(branche=False), 2)
-    assert relais.lire(None, 2) == []
-    assert relais.lire(None, 3) == ["Batterie du téléphone : surveillance impossible"]
-    assert relais.lire(mesure(branche=False), 3) == []     # déjà annoncé avant
+def test_illisible_sans_mail_ni_oubli(relais):
+    relais.lire(mesure(35))
+    assert relais.lire(None, 5) + relais.lire(mesure(35), 2) == []
 
 
 def test_mail_en_echec_reessaye(relais):
     relais.envoi_ok = False
-    assert len(relais.lire(mesure(branche=False), 3)) == 2
+    assert len(relais.lire(mesure(30), 2)) == 2
     relais.envoi_ok = True
-    assert len(relais.lire(mesure(branche=False), 3)) == 1
+    assert len(relais.lire(mesure(30), 3)) == 1
 
 
 def test_envoi_par_un_processus_isole(tmp_path, monkeypatch):
