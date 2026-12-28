@@ -26,7 +26,8 @@ class Relais:
     def __init__(self, dossier, ancien):
         self.code = dossier / "auto_prepa"
         self.code.mkdir()
-        for nom in ("relais_telephone.py", "redemarrage_relais.py", "journal_runs.py", "jours_fermes.py"):
+        for nom in ("relais_telephone.py", "redemarrage_relais.py", "journal_runs.py", "jours_fermes.py",
+                    "alerte_batterie.py"):
             shutil.copy(os.path.join(ICI, nom), self.code)
         (self.code / "auto_prepa.py").write_text(FAUX_AUT_PREP)
         self.fichier = self.code / "relais_telephone.py"
