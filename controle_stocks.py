@@ -914,6 +914,36 @@ def _get_drive_service():
         return None
 
 
+# Requêtes simultanées vers Drive ou Gmail (assez peu pour leurs quotas).
+REQUETES_PARALLELES = 8
+
+
+def _en_parallele(svc, fonction, elements):
+    """[fonction(element, http)] dans l'ordre des éléments, plusieurs à la fois.
+    http : connexion propre à chaque fil (httplib2 ne se partage pas entre
+    fils), à passer à execute() ; None si svc n'en a pas. La première erreur
+    est relancée et les éléments pas encore commencés sont abandonnés."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    creds = getattr(getattr(svc, "_http", None), "credentials", None)
+    local = threading.local()
+
+    def executer(element):
+        if creds is not None and not hasattr(local, "http"):
+            from google_auth_httplib2 import AuthorizedHttp
+            from googleapiclient.http import build_http
+            local.http = AuthorizedHttp(creds, http=build_http())
+        return fonction(element, getattr(local, "http", None))
+
+    with ThreadPoolExecutor(max_workers=REQUETES_PARALLELES) as pool:
+        futurs = [pool.submit(executer, e) for e in elements]
+        try:
+            return [f.result() for f in futurs]
+        except BaseException:
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+
+
 def _j_importe_aujourdhui(date_reference):
     """Vrai si j.xlsx (dossier Drive DRIVE_CONTROLE_FOLDER_ID) a ete importe
     (derniere modification Drive) le jour de date_reference — condition pour
@@ -960,8 +990,17 @@ def _get_gmail_service():
 _RE_SUJET_CONF = re.compile(r'(\d{2}/\d{2}/\d{4}).*?N°\s*cde\s*[:\s]+(\d+)')
 
 
+_GMAIL_FILTERS = {}   # retenu pour le processus : relu pour chaque jour sinon
+
+
 def _charger_gmail_filters():
     """Lit gmail_filters.json (dossier config Drive) ; {} en cas d'echec."""
+    if not _GMAIL_FILTERS:
+        _GMAIL_FILTERS.update(_lire_gmail_filters())
+    return _GMAIL_FILTERS
+
+
+def _lire_gmail_filters():
     svc = _get_drive_service()
     if not svc or not DRIVE_CONFIG_FOLDER_ID:
         return {}
@@ -1023,15 +1062,20 @@ def rattraper_bdc_manquants_gmail(date_j1):
                 break
 
         commandes = {}  # numero -> message id
-        for m in messages:
-            meta = gmail.users().messages().get(
-                userId="me", id=m["id"], format="metadata",
-                metadataHeaders=["Subject"]).execute()
+
+        def lire_sujet(m, http):
+            requete = gmail.users().messages().get(
+                userId="me", id=m["id"], format="metadata", metadataHeaders=["Subject"])
+            return requete.execute(http=http, num_retries=3)
+
+        for m, meta in zip(messages, _en_parallele(gmail, lire_sujet, messages)):
             sujet = next((h["value"] for h in meta.get("payload", {}).get("headers", [])
                           if h["name"].lower() == "subject"), "")
             match = _RE_SUJET_CONF.search(sujet)
             if match and match.group(1) == date_str:
                 commandes.setdefault(match.group(2), m["id"])
+        if not commandes:
+            return []
         # Commande annulee/remplacee : son BDC a ete supprime volontairement
         # (definitivement, pas de trace en corbeille), on ne le remet pas.
         for numero in numeros_annules_registre():
@@ -1056,7 +1100,7 @@ def rattraper_bdc_manquants_gmail(date_j1):
             if not page_token:
                 break
     except Exception as e:
-        print(f"  Rattrapage des BDC depuis Gmail echoue : {e}")
+        print(f"  Rattrapage des BDC depuis Gmail echoue : {type(e).__name__} {getattr(e, 'status_code', '')}".rstrip())
         return []
 
     import base64
@@ -1169,21 +1213,29 @@ def telecharger_bdc_depuis_drive(date_j1):
         os.makedirs(local_dir, exist_ok=True)
 
         print(f"  Téléchargement {len(files)} PDF(s) depuis Drive BDC/{dossier_mm_aaaa}/{dossier_jj_mm}/ …")
-        for f in files:
-            dest = os.path.join(local_dir, f["name"])
-            if os.path.exists(dest):
-                continue
+
+        def telecharger(f, http):
             req = svc.files().get_media(fileId=f["id"])
+            if http is not None:
+                req.http = http
             buf = io.BytesIO()
             dl = MediaIoBaseDownload(buf, req)
             done = False
             while not done:
-                _, done = dl.next_chunk()
-            with open(dest, "wb") as out:
+                _, done = dl.next_chunk(num_retries=3)
+            with open(os.path.join(local_dir, f["name"]), "wb") as out:
                 out.write(buf.getvalue())
+
+        # Par nom : deux fichiers homonymes ne s'écrivent pas en même temps
+        # (le premier de la liste est gardé).
+        a_prendre = {}
+        for f in files:
+            if not os.path.exists(os.path.join(local_dir, f["name"])):
+                a_prendre.setdefault(f["name"], f)
+        _en_parallele(svc, telecharger, list(a_prendre.values()))
         return local_dir
     except Exception as e:
-        print(f"  Erreur téléchargement Drive BDC : {e}")
+        print(f"  Erreur téléchargement Drive BDC : {type(e).__name__} {getattr(e, 'status_code', '')}".rstrip())
         return None
 
 
@@ -2088,8 +2140,13 @@ def corriger_bon_prepa(chemin, nb_sep=4):
     return len(corrections), corrections
 
 
+_DOSSIERS_DRIVE = {}   # (parent, nom) → ID des dossiers trouvés par ce processus
+
+
 def _trouver_dossier_drive(svc, parent_id, name):
     """Retourne l'ID d'un sous-dossier Drive (None si absent, sans créer)."""
+    if (parent_id, name) in _DOSSIERS_DRIVE:
+        return _DOSSIERS_DRIVE[parent_id, name]
     try:
         res = svc.files().list(
             q=(f"name='{name}' and '{parent_id}' in parents "
@@ -2097,7 +2154,10 @@ def _trouver_dossier_drive(svc, parent_id, name):
             fields="files(id)",
         ).execute()
         files = res.get("files", [])
-        return files[0]["id"] if files else None
+        if not files:
+            return None
+        _DOSSIERS_DRIVE[parent_id, name] = files[0]["id"]
+        return files[0]["id"]
     except Exception as e:
         print(f"  Recherche du dossier Drive {name} échouée : {type(e).__name__}")
         return None
