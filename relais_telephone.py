@@ -813,6 +813,9 @@ def env_isole(work_dir):
            "WORK_DIR": os.path.join(work_dir, "config"),
            "BDC_DIR": os.path.join(work_dir, "BDC"),
            "CACHE_DIR": os.path.join(work_dir, "pdf_cache"),
+           # Seule mémoire commune aux tâches : les ventes des bons déjà lus,
+           # reconnus à l'empreinte de leur PDF (controle_stocks).
+           "VENTES_BONS_DIR": os.path.join(DOSSIER_ETAT, "ventes_bons"),
            "BOOTSTRAP_LOCAL": "1", "PYTHONUNBUFFERED": "1"}
     for jeton in ("GH_PAT", "GMAIL_PUSH_TOKEN", "TELEPHONE_TOKEN", "TUNNEL_TOKEN"):
         env.pop(jeton, None)   # inutiles aux scripts
@@ -821,8 +824,8 @@ def env_isole(work_dir):
 
 def executer_controle(chemin):
     """Exécute une demande comme controle_stocks.yml, dans un dossier neuf :
-    stocks, bons de commande et ventes sont toujours repris de Drive, jamais
-    d'un contrôle précédent. La demande reste sur disque (« .en_cours »)
+    stocks et liste des bons de commande sont toujours repris de Drive ; seules
+    les ventes d'un bon inchangé viennent de la mémoire (env_isole). La demande reste sur disque (« .en_cours »)
     jusqu'à l'envoi du mail ; en cas d'échec elle devient « .a_repasser »,
     gardée tant que GitHub ne l'a pas prise (cf. repasser_controles)."""
     try:
