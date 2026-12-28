@@ -1100,7 +1100,7 @@ def rattraper_bdc_manquants_gmail(date_j1):
             if not page_token:
                 break
     except Exception as e:
-        print(f"  Rattrapage des BDC depuis Gmail echoue : {e}")
+        print(f"  Rattrapage des BDC depuis Gmail echoue : {type(e).__name__} {getattr(e, 'status_code', '')}".rstrip())
         return []
 
     import base64
@@ -1235,7 +1235,7 @@ def telecharger_bdc_depuis_drive(date_j1):
         _en_parallele(svc, telecharger, list(a_prendre.values()))
         return local_dir
     except Exception as e:
-        print(f"  Erreur téléchargement Drive BDC : {e}")
+        print(f"  Erreur téléchargement Drive BDC : {type(e).__name__} {getattr(e, 'status_code', '')}".rstrip())
         return None
 
 
