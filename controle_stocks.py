@@ -603,6 +603,71 @@ def extraire_ventes_pdf(texte, gencods_r1):
     return ventes, libelles
 
 
+# ── Mémoire des bons déjà lus ────────────────────────────────────────────────
+# Sur le téléphone (VENTES_BONS_DIR, relais_telephone.env_isole), les ventes de
+# chaque bon lu sont gardées dans un petit fichier au nom de l'empreinte du PDF
+# (md5Checksum de Drive) : un bon inchangé n'est ni retéléchargé ni relu. La
+# liste des bons du jour vient toujours de Drive, donc annulations et
+# déplacements sont suivis sans rien effacer ici. Aucun nom de client.
+VENTES_BONS_DIR = os.environ.get("VENTES_BONS_DIR", "")
+VENTES_BONS_JOURS = 30
+_VENTES_EN_MEMOIRE = {}   # chemin local du PDF non téléchargé → (ventes, libellés)
+
+
+def _fichier_ventes_bon(empreinte):
+    """Fichier mémoire d'un bon. Son nom change avec le code de lecture : une
+    correction de extraire_ventes_pdf fait relire tous les bons."""
+    import hashlib
+    import inspect
+    lecture = inspect.getsource(extraire_ventes_pdf) + _RE_QTY.pattern + _RE_GENCOD.pattern
+    version = hashlib.md5(lecture.encode()).hexdigest()[:8]
+    return os.path.join(VENTES_BONS_DIR, f"{empreinte}-{version}.json")
+
+
+def _lire_ventes_bon(empreinte):
+    """(ventes, libellés) d'un bon déjà lu, ou None."""
+    if not VENTES_BONS_DIR or not empreinte:
+        return None
+    try:
+        with open(_fichier_ventes_bon(empreinte), encoding="utf-8") as f:
+            memoire = json.load(f)
+        return ({g: int(q) for g, q in memoire["ventes"].items()}, dict(memoire["libelles"])) \
+            if memoire["ventes"] else None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def _garder_ventes_bon(pdf_path, ventes, libelles):
+    """Garde les ventes d'un bon qui vient d'être lu. Jamais bloquant."""
+    if not VENTES_BONS_DIR or not ventes:
+        return
+    import hashlib
+    try:
+        with open(pdf_path, "rb") as f:
+            chemin = _fichier_ventes_bon(hashlib.md5(f.read()).hexdigest())
+        os.makedirs(VENTES_BONS_DIR, exist_ok=True)
+        # Écrit à part puis renommé : deux tâches peuvent lire le même bon.
+        provisoire = f"{chemin}.{os.getpid()}.tmp"
+        with open(provisoire, "w", encoding="utf-8") as f:
+            json.dump({"ventes": ventes, "libelles": libelles}, f, ensure_ascii=False)
+        os.replace(provisoire, chemin)
+    except OSError:
+        pass
+
+
+def _purger_ventes_bons():
+    """Efface les bons lus il y a plus de VENTES_BONS_JOURS jours."""
+    if not VENTES_BONS_DIR:
+        return
+    limite = datetime.now().timestamp() - VENTES_BONS_JOURS * 86400
+    try:
+        for f in os.scandir(VENTES_BONS_DIR):
+            if f.stat().st_mtime < limite:
+                os.remove(f.path)
+    except OSError:
+        pass
+
+
 def _charger_ventes_csv(chemin):
     """Charge un ventes_JJ_MM.csv pré-calculé. Retourne ({gencod: qty}, {gencod: libelle})."""
     ventes = {}
@@ -675,7 +740,8 @@ def generer_ventes(date_j1):
         print("  Impossible de récupérer les BDC — ventes = 0 pour tous.")
         return {}, {}
 
-    pdfs = sorted(f for f in os.listdir(bdc_subdir)
+    deja_lus = {os.path.basename(c) for c in _VENTES_EN_MEMOIRE if os.path.dirname(c) == bdc_subdir}
+    pdfs = sorted(f for f in {*os.listdir(bdc_subdir), *deja_lus}
                   if f.startswith("BonDeCommande_") and f.endswith(".pdf"))
     if not pdfs:
         print(f"  Aucun BonDeCommande trouvé dans {bdc_subdir}.")
@@ -704,16 +770,25 @@ def generer_ventes(date_j1):
 
     for pdf in pdfs:
         pdf_path = os.path.join(bdc_subdir, pdf)
-        pt = subprocess.run(["pdftotext", "-layout", pdf_path, "-"],
-                            capture_output=True, text=True)
-        if not pt.stdout.strip():
-            continue
-        v, l = extraire_ventes_pdf(pt.stdout, gencods_r1)
+        if pdf_path in _VENTES_EN_MEMOIRE:
+            v, l = _VENTES_EN_MEMOIRE[pdf_path]
+        else:
+            pt = subprocess.run(["pdftotext", "-layout", pdf_path, "-"],
+                                capture_output=True, text=True)
+            if not pt.stdout.strip():
+                continue
+            # Tous les gencods : la liste R1 peut changer d'ici la prochaine lecture.
+            v, l = extraire_ventes_pdf(pt.stdout, None)
+            if pt.returncode == 0:
+                _garder_ventes_bon(pdf_path, v, l)
         for gencod, qty in v.items():
+            if gencods_r1 is not None and gencod not in gencods_r1:
+                continue
             ventes_totales[gencod] = ventes_totales.get(gencod, 0) + qty
             if gencod not in libelles_totales and gencod in l:
                 libelles_totales[gencod] = l[gencod]
 
+    _purger_ventes_bons()
     print(f"  → {len(ventes_totales)} gencods vendus, {sum(ventes_totales.values())} produits total")
     return ventes_totales, libelles_totales
 
@@ -986,7 +1061,8 @@ def _get_gmail_service():
 
 
 def telecharger_bdc_depuis_drive(date_j1):
-    """Télécharge les PDFs BDC depuis Drive : BDC/MM_AAAA/JJ_MM."""
+    """Télécharge les PDFs BDC depuis Drive : BDC/MM_AAAA/JJ_MM, sauf ceux déjà
+    lus (VENTES_BONS_DIR), dont les ventes sont mises dans _VENTES_EN_MEMOIRE."""
     if not DRIVE_BDC_FOLDER_ID:
         return None
     svc = _get_drive_service()
@@ -1029,7 +1105,7 @@ def telecharger_bdc_depuis_drive(date_j1):
         while True:
             params = {
                 'q': f"'{subfolder_id}' in parents and name contains 'BonDeCommande' and trashed=false",
-                'fields': 'nextPageToken, files(id,name)',
+                'fields': 'nextPageToken, files(id,name,md5Checksum)',
                 'pageSize': 1000,
             }
             if page_token:
@@ -1044,8 +1120,6 @@ def telecharger_bdc_depuis_drive(date_j1):
 
         local_dir = os.path.join(BDC_DIR, dossier_jj_mm)
         os.makedirs(local_dir, exist_ok=True)
-
-        print(f"  Téléchargement {len(files)} PDF(s) depuis Drive BDC/{dossier_mm_aaaa}/{dossier_jj_mm}/ …")
 
         def telecharger(f, http):
             req = svc.files().get_media(fileId=f["id"])
@@ -1065,6 +1139,15 @@ def telecharger_bdc_depuis_drive(date_j1):
         for f in files:
             if not os.path.exists(os.path.join(local_dir, f["name"])):
                 a_prendre.setdefault(f["name"], f)
+        deja_lus = 0
+        for nom, f in list(a_prendre.items()):
+            ventes = _lire_ventes_bon(f.get("md5Checksum"))
+            if ventes:
+                _VENTES_EN_MEMOIRE[os.path.join(local_dir, nom)] = ventes
+                del a_prendre[nom]
+                deja_lus += 1
+        print(f"  Téléchargement {len(a_prendre)} PDF(s) depuis Drive BDC/{dossier_mm_aaaa}/{dossier_jj_mm}/"
+              + (f" ({deja_lus} bon(s) déjà lu(s))" if deja_lus else "") + " …")
         _en_parallele(svc, telecharger, list(a_prendre.values()))
         return local_dir
     except Exception as e:

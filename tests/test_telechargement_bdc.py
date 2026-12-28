@@ -4,6 +4,7 @@
 Lancement : python3 -m unittest discover -s tests
 """
 
+import hashlib
 import json
 import os
 import re
@@ -85,6 +86,123 @@ class TestTelechargementBdc(unittest.TestCase):
 
     def test_echec_signale(self):
         self.assertIsNone(self._telecharger("404"))
+
+
+class TestMemoireDesBons(unittest.TestCase):
+    """Deux calculs de suite, comme deux tâches du téléphone."""
+    G1, G2 = "3000000000001", "3000000000002"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.memoire = os.path.join(self.tmp.name, "memoire")
+        self.drive = {}   # nom → contenu du « PDF » (texte de pdftotext)
+        self.r1 = {self.G1, self.G2}
+
+    def _bon(self, gencod, qte):
+        return f"        {qte}            Produit {gencod[-1]}    dont TVA\n          {gencod}\n"
+
+    def _calculer(self, annulees=()):
+        """(ventes, bons téléchargés)"""
+        pris = []
+
+        class Requete:
+            def __init__(self, reponse):
+                self.reponse = reponse
+
+            def execute(self):
+                return self.reponse
+
+        class Drive:
+            def files(self):
+                return self
+
+            def list(_, q, **kw):
+                if "mimeType" in q:
+                    return Requete({"files": [{"id": "dossier"}]})
+                return Requete({"files": [
+                    {"id": n, "name": n, "md5Checksum": hashlib.md5(c.encode()).hexdigest()}
+                    for n, c in self.drive.items()]})
+
+            def get_media(_, fileId):
+                pris.append(fileId)
+                return fileId
+
+        class Telechargement:
+            def __init__(_, buf, nom):
+                buf.write(self.drive[nom].encode())
+
+            def next_chunk(_, **kw):
+                return None, True
+
+        def pdftotext(args, **kw):
+            with open(args[2], encoding="utf-8") as f:
+                return mock.Mock(stdout=f.read(), returncode=0)
+
+        with tempfile.TemporaryDirectory(dir=self.tmp.name) as travail, \
+             mock.patch.multiple(cs, BDC_DIR=travail, WORK_DIR=travail, DRIVE_BDC_FOLDER_ID="bdc",
+                                 VENTES_BONS_DIR=self.memoire, _VENTES_EN_MEMOIRE={},
+                                 _get_drive_service=Drive, charger_gencods_r1=lambda: self.r1,
+                                 numeros_annules_registre=lambda: set(annulees)), \
+             mock.patch("googleapiclient.http.MediaIoBaseDownload", Telechargement), \
+             mock.patch.object(cs.subprocess, "run", pdftotext):
+            ventes, libelles = cs.generer_ventes(date(2026, 11, 4))
+        self.libelles = libelles
+        return ventes, sorted(pris)
+
+    def test_seuls_les_nouveaux_bons_sont_telecharges(self):
+        self.drive = {"BonDeCommande_1.pdf": self._bon(self.G1, 2)}
+        self.assertEqual(self._calculer(), ({self.G1: 2}, ["BonDeCommande_1.pdf"]))
+        libelles = self.libelles
+        self.assertEqual(self._calculer(), ({self.G1: 2}, []))
+        self.assertEqual(self.libelles, libelles)
+        self.drive["BonDeCommande_2.pdf"] = self._bon(self.G1, 3)
+        self.assertEqual(self._calculer(), ({self.G1: 5}, ["BonDeCommande_2.pdf"]))
+
+    def test_bon_retire_modifie_ou_annule(self):
+        self.drive = {f"BonDeCommande_{i}.pdf": self._bon(self.G1, i) for i in (1, 2, 4)}
+        self._calculer()
+        self.assertEqual(self._calculer(annulees=["4"]), ({self.G1: 3}, []))
+        del self.drive["BonDeCommande_4.pdf"]
+        self.drive["BonDeCommande_1.pdf"] = self._bon(self.G2, 7)
+        self.assertEqual(self._calculer(), ({self.G1: 2, self.G2: 7}, ["BonDeCommande_1.pdf"]))
+
+    def test_liste_r1_changee_entre_deux_calculs(self):
+        self.drive = {"BonDeCommande_1.pdf": self._bon(self.G1, 2) + self._bon(self.G2, 1)}
+        self.r1 = {self.G1}
+        self.assertEqual(self._calculer()[0], {self.G1: 2})
+        self.r1 = {self.G1, self.G2}
+        self.assertEqual(self._calculer(), ({self.G1: 2, self.G2: 1}, []))
+
+    def test_memoire_abimee_bon_relu(self):
+        self.drive = {"BonDeCommande_1.pdf": self._bon(self.G1, 2)}
+        self._calculer()
+        for nom in os.listdir(self.memoire):
+            with open(os.path.join(self.memoire, nom), "w") as f:
+                f.write("{")
+        self.assertEqual(self._calculer(), ({self.G1: 2}, ["BonDeCommande_1.pdf"]))
+
+    def test_code_de_lecture_change_bon_relu(self):
+        self.drive = {"BonDeCommande_1.pdf": self._bon(self.G1, 2)}
+        self._calculer()
+        with mock.patch.object(cs, "_RE_QTY", re.compile(cs._RE_QTY.pattern + "(?:)")):
+            self.assertEqual(self._calculer(), ({self.G1: 2}, ["BonDeCommande_1.pdf"]))
+
+    def test_vieux_bons_purges(self):
+        os.makedirs(self.memoire)
+        vieux = os.path.join(self.memoire, "vieux.json")
+        open(vieux, "w").close()
+        os.utime(vieux, (0, 0))
+        self.drive = {"BonDeCommande_1.pdf": self._bon(self.G1, 2)}
+        self._calculer()
+        self.assertEqual(len(os.listdir(self.memoire)), 1)
+        self.assertFalse(os.path.exists(vieux))
+
+    def test_sans_memoire_sur_github(self):
+        self.memoire = ""
+        self.drive = {"BonDeCommande_1.pdf": self._bon(self.G1, 2)}
+        self._calculer()
+        self.assertEqual(self._calculer(), ({self.G1: 2}, ["BonDeCommande_1.pdf"]))
 
 
 if __name__ == "__main__":
