@@ -964,8 +964,6 @@ _RE_INCIDENT_TACHE = re.compile(
     r"\s*(Upload Archives/.* échoué|Recherche du dossier Drive|telecharger_fichier_controle\(|Création dossier Drive"
     r"|Email non envoyé|Gmail indisponible|VMS MobUDrive :|Sheets inaccessible"
     r"|deplacer_\d+\.txt : lecture echouee"
-    r"|Rattrapage des BDC( depuis Gmail (impossible|echoue)| : dossier Drive)"
-    r"|Rattrapage \S+ (: verification Drive echouee|echoue \(essai 3/3\))"
     r"|gencod_adresses\.csv introuvable — vms\.xlsx non mis à jour)")
 # Calculer Stocks Insuffisants recalcule lui-même un ventes_JJ_MM.csv illisible.
 _RE_SANS_EFFET = {"calculer_stocks_insuffisants":

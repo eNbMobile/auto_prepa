@@ -887,11 +887,10 @@ def archiver_pdf_drive(drive_svc, pdf_path, dossier_jj_mm, dossier_mm_aaaa="",
     Plusieurs essais : le calcul des ventes du soir (generer_ventes) ne lit
     que ce dossier, un PDF non archive y est donc une commande dont les
     ventes sont perdues (03/11/2026, cde 57069955 : un seul 502 de Drive et
-    la commande manquait aux ventes du 04/11). En dernier recours,
-    controle_stocks.rattraper_bdc_manquants_gmail l'archive le soir depuis
-    l'email de confirmation. bon_genere : poser BON_GENERE_PROP sur le PDF
-    archive (bon de preparation genere). Retourne True si le PDF est (deja)
-    archive."""
+    la commande manquait aux ventes du 04/11). Au-dela, l'oubli se voit dans
+    les ecarts du controle de stocks du lendemain. bon_genere : poser
+    BON_GENERE_PROP sur le PDF archive (bon de preparation genere). Retourne
+    True si le PDF est (deja) archive."""
     if not DRIVE_BDC_FOLDER_ID:
         return False
     filename = os.path.basename(pdf_path)
@@ -933,8 +932,7 @@ def archiver_pdf_drive(drive_svc, pdf_path, dossier_jj_mm, dossier_mm_aaaa="",
                   f"{ARCHIVAGE_BDC_TENTATIVES}) : {str(e)[:200]}")
             if tentative < ARCHIVAGE_BDC_TENTATIVES:
                 time.sleep(ARCHIVAGE_BDC_ATTENTE * tentative)
-    print(f"    {filename} non archive : rattrapage prevu le soir depuis Gmail "
-          f"avant le calcul des ventes.")
+    print(f"    {filename} non archive : cette commande manquera aux ventes du jour.")
     return False
 
 def _dossier_anticipation_jour(drive_svc, dossier_mm_aaaa, dossier_jj_mm, archives=False, creer=True):
@@ -1446,8 +1444,8 @@ def enregistrer_commande_annulee(drive_svc, numero):
 def retirer_commande_annulee(drive_svc, numero):
     """Retire du registre Drive une commande inscrite a tort comme annulee
     (ex. mail de modification alors que la commande a bien ete livree) : ses
-    ventes sont de nouveau comptees, et son BDC est remis dans le Drive par le
-    rattrapage Gmail de generer_ventes. Retourne True si elle y figurait."""
+    ventes sont de nouveau comptees si son BDC est dans le Drive (l'annulation
+    l'en a supprime : il est a y remettre a la main). Retourne True si elle y figurait."""
     registre, file_id = _lire_registre_annulations(drive_svc)
     if numero not in registre:
         print(f"    Commande {numero} absente du registre des annulations.")
@@ -1455,7 +1453,8 @@ def retirer_commande_annulee(drive_svc, numero):
     del registre[numero]
     if not _ecrire_registre_annulations(drive_svc, registre, file_id):
         raise RuntimeError(f"Ecriture du registre des annulations echouee ({numero})")
-    print(f"    Commande {numero} retiree du registre des annulations.")
+    print(f"    Commande {numero} retiree du registre des annulations. Pour compter ses ventes, "
+          f"remettre BonDeCommande_{numero}.pdf dans le dossier Drive BDC de son jour.")
     return True
 
 

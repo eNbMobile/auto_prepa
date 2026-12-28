@@ -7,7 +7,8 @@ LIVRAISON DRIVE, des bons de l'app, des archives et de l'avoir.
 
 Avec --reintegrer : leve une annulation faite a tort (commande en realite
 livree) en retirant la commande du registre des annulations ; ses ventes
-sont de nouveau comptees a la prochaine generation des ventes.
+sont de nouveau comptees a la prochaine generation des ventes, une fois son
+BonDeCommande_N.pdf (supprime par l'annulation) remis dans le Drive BDC.
 
 Usage : python3 annuler_commande.py --numero N [--reintegrer]
 Declenche par le workflow manuel annuler_commande.yml.
