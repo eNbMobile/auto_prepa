@@ -97,6 +97,12 @@ cherchés sur Courses U et ajoutés par le worker `gmailpush`
 refuse l'accès, nouvel essai 6 h plus tard au plus tôt. Journal :
 `~/.auto_prepa/visuels/visuels.log`.
 
+Le relais surveille la batterie toutes les 5 min (`alerte_batterie.py`,
+application Termux:API obligatoire). Mail technique, une fois par incident :
+téléphone débranché (2 lectures de suite), niveau à 30 % puis 15 %, batterie à
+45 °C, ou batterie illisible (3 lectures de suite). Relevé dans
+`logs_WF/relais_telephone/` à chaque branchement ou débranchement, et chaque heure.
+
 Journaux : `~/.auto_prepa/relais.log` (service) et `~/.auto_prepa/logs/`
 (un fichier par run, `-anticipation` pour l'anticipation, `-deplacement` pour les déplacements,
 `-controle` pour les contrôles de stock, `-<nom>` pour les autres tâches).

@@ -28,7 +28,8 @@ import journal_runs
 ICI = os.path.dirname(os.path.abspath(__file__))
 # Modules gardés en mémoire par le relais.
 FICHIERS = [os.path.join(ICI, n) for n in
-            ("relais_telephone.py", "journal_runs.py", "jours_fermes.py", "redemarrage_relais.py")]
+            ("relais_telephone.py", "journal_runs.py", "jours_fermes.py", "redemarrage_relais.py",
+             "alerte_batterie.py")]
 DOSSIER_ETAT = os.path.expanduser("~/.auto_prepa")
 FILES = ("anticipation", "deplacements", "controles", "taches/routine_soir",
          "taches/ajouter_nomenclature", "taches/calculer_stocks_insuffisants",

@@ -26,6 +26,7 @@ workflow_dispatch) avant de passer par GitHub. Ce service :
   - exécute les tâches de TACHES (POST /tache/<nom>, paramètres du workflow du
     même nom) : routine du soir, nomenclature, stocks insuffisants, cumul de la
     semaine, manquants, repassées au workflow en cas d'échec ;
+  - surveille la batterie du téléphone et prévient par mail (alerte_batterie.py) ;
   - dépose sur Drive (Archives/logs_WF) le journal de tout ce qu'il fait.
 
 Configuration (variables d'environnement, chargées depuis ~/.auto_prepa.env
@@ -37,6 +38,7 @@ et lui-même n'affiche jamais le contenu d'un run (seulement code de sortie et d
 """
 import datetime
 import hmac
+import io
 import json
 import os
 import queue
@@ -54,6 +56,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import alerte_batterie
 import jours_fermes
 import journal_runs
 import redemarrage_relais
@@ -86,6 +89,9 @@ INTERVALLE_REPASSER_S = 60
 DUREE_MAX_ANTICIPATION_S = 10 * 60  # timeout-minutes des workflows d'anticipation
 DUREE_MAX_RUN_S = 15 * 60          # timeout-minutes du job GitHub
 INTERVALLE_BATTEMENT_S = 60
+INTERVALLE_BATTERIE_S = 5 * 60
+INTERVALLE_RELEVE_BATTERIE_S = 3600  # relevé au journal, hors changement
+DUREE_MAX_MAIL_BATTERIE_S = 2 * 60
 LOGS_GARDES = 200                  # derniers logs de run conservés
 USER_AGENT = "enbmobile-auto-prepa-telephone"  # le défaut Python est bloqué par Cloudflare
 
@@ -1310,6 +1316,55 @@ def boucle_taches(nom, arret):
         arret.wait(1)
 
 
+# ── Batterie ─────────────────────────────────────────────────────────────────
+
+def envoyer_mail_batterie(sujet, texte):
+    """Vrai si le mail technique est parti."""
+    with tempfile.TemporaryDirectory(prefix="batterie_", dir=DOSSIER_ETAT) as work_dir:
+        sortie = io.StringIO()
+        code = lancer_horodate(
+            [sys.executable, os.path.join(ICI, "bootstrap.py"), "alerte_batterie.py"],
+            sortie, time.time(), DUREE_MAX_MAIL_BATTERIE_S, cwd=work_dir, doux=True,
+            env={**env_isole(work_dir), "SUJET": sujet, "TEXTE": texte}, start_new_session=True)
+    if code != 0:
+        derniere = (sortie.getvalue().strip().splitlines() or [""])[-1]
+        journal(f"mail batterie non envoyé (code {code}) : nouvel essai dans "
+                f"{INTERVALLE_BATTERIE_S // 60} min — {derniere[:200]}")
+    return code == 0
+
+
+def verifier_batterie(suivi):
+    """Une lecture : mail pour chaque nouvel incident. Renvoie la mesure."""
+    mesure = alerte_batterie.lire()
+    nouveaux, finis = suivi.analyser(mesure)
+    for nom in finis:
+        journal(f"batterie : fin d'incident ({alerte_batterie.LIBELLES[nom]})")
+    if nouveaux:
+        sujet, texte = alerte_batterie.message(nouveaux, mesure)
+        journal(f"{sujet} ({alerte_batterie.decrire(mesure)})")
+        if envoyer_mail_batterie(sujet, texte):
+            suivi.annonces(nouveaux)
+            journal("mail batterie envoyé")
+    return mesure
+
+
+def boucle_batterie(arret):
+    suivi = alerte_batterie.Suivi(os.path.join(DOSSIER_ETAT, "batterie.json"))
+    releve, branche = 0.0, None
+    while not arret.is_set():
+        while _BON_EN_COURS.is_set() and not arret.is_set():
+            time.sleep(1)   # l'envoi d'un bon passe avant
+        try:
+            mesure = verifier_batterie(suivi)
+            etat = mesure and mesure["branche"]
+            if etat != branche or time.time() - releve >= INTERVALLE_RELEVE_BATTERIE_S:
+                journal(f"batterie : {alerte_batterie.decrire(mesure)}")
+                releve, branche = time.time(), etat
+        except Exception as e:
+            journal(f"surveillance de la batterie : erreur ({type(e).__name__})")
+        arret.wait(INTERVALLE_BATTERIE_S)
+
+
 # ── Serveur HTTP ─────────────────────────────────────────────────────────────
 
 def jeton_valide(entete, attendu):
@@ -1415,6 +1470,7 @@ def main():
     threading.Thread(target=boucle_controles, args=(arret,), daemon=True).start()
     for nom in TACHES:
         threading.Thread(target=boucle_taches, args=(nom, arret), daemon=True).start()
+    threading.Thread(target=boucle_batterie, args=(arret,), daemon=True).start()
     threading.Thread(target=boucle_journaux, args=(arret,), daemon=True).start()
     serveur = ThreadingHTTPServer(("127.0.0.1", PORT), creer_gestionnaire(file_runs))
     journal(f"relais prêt sur le port {PORT}")
