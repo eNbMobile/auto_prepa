@@ -91,6 +91,7 @@ def main():
     stock_j1, lib_j1, _ = cs.lire_stock(f_j1, classeur_requis=False)
     print(f"  → matin : {len(stock_matin)} gencods, J1 : {len(stock_j1)} gencods")
 
+    cs.utiliser_adresses_exports(f_j1, f_matin)
     gencods_r1 = cs.charger_gencods_r1()
     if gencods_r1 is None:
         print("ERREUR : gencod_adresses.csv illisible — différence impossible.")

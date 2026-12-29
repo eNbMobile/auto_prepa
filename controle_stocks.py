@@ -274,6 +274,64 @@ def lire_stock(chemin, classeur_requis=True):
         raise ValueError(f"Colonne 'Gencod' introuvable dans {chemin}.")
     return data, libelles, classeurs
 
+def lire_adresses_export(chemin):
+    """{gencod: adresse} (« Adresse » de l'export de stock, '' si vide), ou None
+    si l'export n'a pas cette colonne ou n'y donne aucune adresse R1."""
+    ext = os.path.splitext(chemin)[1].lower()
+    rows = list(_rows_depuis_xlsx(chemin) if ext in ('.xlsx', '.xls') else _rows_depuis_csv(chemin))
+    entete = next((r for r in rows if 'gencod' in [c.strip().lower() for c in r]), None)
+    noms = [c.strip().lower() for c in entete or []]
+    if 'adresse' not in noms:
+        return None
+    i_gencod, i_adresse = noms.index('gencod'), noms.index('adresse')
+    adresses = {}
+    for r in rows:
+        gencod = r[i_gencod].strip() if len(r) > i_gencod else ''
+        if r is not entete and re.match(r'^\d{5,}$', gencod):
+            adresses[gencod.lstrip('0').zfill(13)] = (
+                r[i_adresse].replace(' ', '').upper() if len(r) > i_adresse else '')
+    return adresses if any(a.startswith('R1') for a in adresses.values()) else None
+
+
+# Produits R1 d'après les exports de stock : None = pas encore cherché,
+# False = aucun export avec adresses (→ gencod_adresses.csv).
+_R1_EXPORT = None
+
+
+def utiliser_adresses_exports(*chemins):
+    """Fixe la liste R1 (charger_gencods_r1) d'après la colonne « Adresse » des
+    exports donnés, le plus récent en premier. L'export est à jour, contrairement
+    à gencod_adresses.csv. Il ne contient que le stock Drive : un produit sans
+    adresse y est gardé, seul un produit adressé ailleurs qu'en R1 est écarté."""
+    global _R1_EXPORT
+    adresses = {}
+    for chemin in chemins:
+        try:
+            lues = lire_adresses_export(chemin) if chemin and os.path.exists(chemin) else None
+        except Exception as e:
+            print(f"  Adresses de l'export illisibles : {type(e).__name__}")
+            lues = None
+        for gencod, adresse in (lues or {}).items():
+            adresses[gencod] = adresses.get(gencod) or adresse
+    _R1_EXPORT = {g for g, a in adresses.items() if not a or a.startswith('R1')} or False
+    if _R1_EXPORT:
+        sans = sum(1 for a in adresses.values() if not a)
+        print(f"  {len(_R1_EXPORT)} produits R1 d'après l'export de stock (dont {sans} sans adresse)")
+    else:
+        print("  Pas de colonne « Adresse » dans l'export : produits R1 lus dans gencod_adresses.csv")
+
+
+def _chercher_adresses_exports():
+    """Pour les scripts qui ne lisent pas eux-mêmes un export : j.xlsx et
+    j1.xlsx du dossier du contrôle de stocks."""
+    if not DRIVE_CONTROLE_FOLDER_ID:
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        utiliser_adresses_exports(*[
+            telecharger_fichier_controle(nom, dest=os.path.join(tmp, nom))
+            for nom in ("j.xlsx", "j1.xlsx")])
+
+
 def _lire_config_drive(nom):
     """Retourne le contenu texte d'un fichier config Drive (cache mémoire par session)."""
     global _config_drive_index
@@ -380,9 +438,14 @@ def charger_libelles_dict():
 
 def charger_gencods_r1():
     """
-    Lit gencod_adresses.csv depuis Drive (mémoire) ou disque.
-    Retourne l'ensemble des gencods dont l'adresse commence par 'R1'.
+    Ensemble des gencods rangés en R1 : colonne « Adresse » de l'export de
+    stock (utiliser_adresses_exports) ; à défaut, adresses commençant par 'R1'
+    de gencod_adresses.csv, lu depuis Drive (mémoire) ou disque.
     """
+    if _R1_EXPORT is None:
+        _chercher_adresses_exports()
+    if _R1_EXPORT:
+        return set(_R1_EXPORT)
     contenu = _lire_config_drive("gencod_adresses.csv")
     if contenu is None:
         chemin = os.path.join(WORK_DIR, "gencod_adresses.csv")
@@ -1814,6 +1877,7 @@ def main():
         stock_mobudrive.publier(fichier_j, DRIVE_BONS_FOLDER_ID)
     except Exception as e:
         print(f"  Stock MobUDrive (matin) non déposé : {type(e).__name__}")
+    utiliser_adresses_exports(fichier_j, fichier_j1)
     for g, l in libelles_stock_j.items():
         if g not in libelles_stock:
             libelles_stock[g] = l
@@ -1854,7 +1918,7 @@ def main():
     print("\nLecture des substitutions …")
     substitutions = charger_substitutions([date_debut + timedelta(days=i) for i in range(nb_jours)])
 
-    # 3. Comparaison — uniquement les 1087 gencods R1
+    # 3. Comparaison — uniquement les gencods R1
     gencods_r1 = charger_gencods_r1()
     tous = gencods_r1 if gencods_r1 is not None else (set(stock_j1) | set(stock_j))
 
