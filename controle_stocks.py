@@ -1247,7 +1247,7 @@ def telecharger_fichier_controle(nom, dest=None):
         print(f"  → {chemin} téléchargé ({os.path.getsize(chemin):,} octets)")
         return chemin
     except Exception as e:
-        print(f"  telecharger_fichier_controle({nom}) échoué : {e}")
+        print(f"  telecharger_fichier_controle({nom}) échoué : {type(e).__name__}")
         return None
 
 
