@@ -1934,16 +1934,9 @@ def main():
                        and est_classeur_reserve(classeurs_stock.get(g, ''))]
     vms_reserve = calculer_vms(gencods_reserve, date.today()) if gencods_reserve else {}
 
-    sans_classeur = 0
+    # Les produits sans classeur sont contrôlés aussi (écarts) ; ils restent hors
+    # des stocks insuffisants, qui se décident d'après le classeur.
     for gencod in sorted(tous):
-        # Articles sans classeur (colonne « Classeur » vide dans le stock J,
-        # à défaut J-1) : exclus du contrôle (écarts et stocks insuffisants),
-        # sauf si une substitution y a créé un écart négatif.
-        if (not classeurs_stock.get(gencod, '').strip()
-                and not (gencod in substitutions and gencod in stock_j1 and gencod in stock_j
-                         and stock_j[gencod] < max(0.0, stock_j1[gencod] - ventes.get(gencod, 0.0)))):
-            sans_classeur += 1
-            continue
         present_j1 = gencod in stock_j1
         s_j1   = stock_j1.get(gencod, 0.0)
         v      = ventes.get(gencod, 0.0)
@@ -2013,7 +2006,6 @@ def main():
         a_deloter.sort(key=cle_chemin)
 
     print(f"\n── Résultats ──────────────────────────────────────")
-    print(f"  Sans classeur     : {sans_classeur} (exclus)")
     print(f"  Gencods appairés  : {len(compares)}")
     print(f"    Sans écart (OK) : {nb_ok}")
     print(f"    Avec écart      : {nb_ecart}")
