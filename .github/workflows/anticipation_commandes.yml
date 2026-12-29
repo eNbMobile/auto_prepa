@@ -1,7 +1,7 @@
 name: Anticipation Commandes
 
-# Le planning du worker gmailpush la lance directement sur le téléphone (lundi à
-# vendredi 5 h 59, samedi 4 h 59) ; ce workflow ne tourne qu'en secours ou à la main.
+# Le téléphone la lance lui-même (lundi à vendredi 5 h 59, samedi 4 h 59), avec le
+# planning du worker gmailpush en secours ; ce workflow ne tourne qu'en secours ou à la main.
 
 on:
   workflow_dispatch:

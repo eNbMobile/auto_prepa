@@ -54,7 +54,9 @@ Email reçu dans Gmail
 - **Planning** (heure de Paris) : l'anticipation (lundi à vendredi 5 h 59, samedi
   4 h 59), la routine du soir (lundi à samedi, 21 h) et le cumul de la semaine
   (dimanche, 23 h) sont lancés directement sur le téléphone ; GitHub
-  ne démarre que s'il ne répond pas (`PLANNING` dans `src/index.js`).
+  ne démarre que s'il ne répond pas (`PLANNING` dans `src/index.js`). L'anticipation
+  est lancée d'abord par le téléphone lui-même (`PLANNING` de `relais_telephone.py`,
+  mêmes horaires à garder identiques) : le worker n'en est que le secours.
 - **Renouvellement** : Gmail coupe les notifications au bout de 7 jours. Le worker
   lance chaque nuit (03h17 UTC) le workflow `gmail_watch.yml`, qui les réactive
   (un schedule GitHub sert de secours).

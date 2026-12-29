@@ -363,3 +363,38 @@ def test_journal_garde_sans_reseau(env, monkeypatch):
     monkeypatch.setattr(journal_runs, "deposer_wf", lambda *a: False)
     journal_runs.deposer_tampons(None, "racine")
     assert len(journal_runs.tampons_prets()) == 1
+
+
+def _instant(texte):
+    return rt.datetime.datetime.fromisoformat(texte).replace(tzinfo=rt._TZ_PARIS).timestamp()
+
+
+@pytest.mark.parametrize("quand, lance", [
+    ("2026-12-29T05:59:00.4", True), ("2026-12-29T05:59:59", True),   # mardi
+    ("2026-12-29T05:58:59.9", False), ("2026-12-29T06:00:00", False),
+    ("2026-12-29T04:59:10", False),
+    ("2027-01-02T04:59:00", True), ("2027-01-02T05:59:00", False),    # samedi
+    ("2027-01-03T05:59:00", False), ("2026-07-01T05:59:00", True),    # dimanche ; été
+])
+def test_planning_du_telephone(env, quand, lance):
+    tmp_path, _ = env
+    dossier = tmp_path / "taches" / "anticipation_commandes"
+    instant = _instant(quand)
+    rt.lancer_planning(instant)
+    rt.lancer_planning(instant)   # une seule fois
+    assert (len(list(dossier.glob("*.json"))) if dossier.exists() else 0) == int(lance)
+    if lance:
+        # La demande du worker (heure du cron en ms) porte le même numéro.
+        numero = f"cron-anticipation_commandes-{int(instant // 60 * 60 * 1000)}"
+        rt.deposer_tache("anticipation_commandes", rt.inputs_tache("anticipation_commandes", {}), numero)
+        assert len(list(dossier.glob("*.json"))) == 1
+        assert rt.etat_demande(numero) == 202
+
+
+def test_planning_identique_a_celui_du_worker():
+    with open(os.path.join(ICI, "cloudflare/gmail-push-worker/src/index.js"), encoding="utf-8") as f:
+        worker = {(tuple(sorted((int(j) - 1) % 7 for j in jours.split(","))), int(heure))
+                  for jours, heure in re.findall(
+                      r"nom: 'anticipation_commandes', jours: \[([\d, ]+)\], heure: (\d+)", f.read())}
+    assert worker == {(jours, heure) for _, jours, heure, _ in rt.PLANNING}
+    assert {minute for *_, minute in rt.PLANNING} == {59}
