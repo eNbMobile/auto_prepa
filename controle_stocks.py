@@ -8,6 +8,7 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 import zipfile
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta
@@ -1231,6 +1232,54 @@ def telecharger_fichier_archive(subfolder, nom, dest=None, root_id=None):
         return None
 
 
+def charger_substitutions(jours):
+    """Produits donnés en substitution les jours indiqués : {gencod: quantité}.
+
+    Lus dans les manquants archivés chaque soir par manquants.py
+    (Archives/manquants/pdf/MM_AAAA/manquants_JJ_MM.csv ou .xlsx). Le logiciel
+    déduit le substituant du stock R1 même s'il a été pris en magasin : c'est la
+    cause la plus fréquente des écarts négatifs. Simple indication : un fichier
+    absent ou illisible n'empêche jamais le contrôle."""
+    substitutions = {}
+    try:
+        import manquants
+        from googleapiclient.http import MediaIoBaseDownload
+        svc = _get_drive_service()
+        dossier = svc and DRIVE_CONFIG_FOLDER_ID
+        for nom in ("Archives", manquants.DOSSIER_ARCHIVE, manquants.SOUS_DOSSIER_PDF):
+            dossier = dossier and _trouver_dossier_drive(svc, dossier, nom)
+    except Exception as e:
+        print(f"  Manquants inaccessibles : {type(e).__name__}")
+        return substitutions
+    for jour in jours:
+        try:
+            mois = dossier and _trouver_dossier_drive(svc, dossier, jour.strftime("%m_%Y"))
+            base = f"manquants_{jour.strftime('%d_%m')}"
+            noms = " or ".join(f"name='{base}{ext}'" for ext in (".csv", ".xlsx", ".xlsm"))
+            fichiers = svc.files().list(
+                q=f"({noms}) and '{mois}' in parents and trashed=false",
+                orderBy="modifiedTime desc", fields="files(id,name)",
+            ).execute().get("files", []) if mois else []
+            if not fichiers:
+                print(f"  Pas de manquants du {jour.strftime('%d/%m/%Y')} : substitutions inconnues.")
+                continue
+            with tempfile.TemporaryDirectory() as tmp:
+                chemin = os.path.join(tmp, fichiers[0]["name"])
+                with open(chemin, "wb") as f:
+                    dl = MediaIoBaseDownload(f, svc.files().get_media(fileId=fichiers[0]["id"]))
+                    fini = False
+                    while not fini:
+                        _, fini = dl.next_chunk()
+                lignes = manquants.lire_manquants(chemin)
+            du_jour = manquants.quantites_substituees(lignes)
+            for gencod, qte in du_jour.items():
+                substitutions[gencod] = substitutions.get(gencod, 0) + qte
+            print(f"  Manquants du {jour.strftime('%d/%m/%Y')} : {len(du_jour)} produit(s) substituant(s).")
+        except Exception as e:
+            print(f"  Manquants du {jour.strftime('%d/%m/%Y')} illisibles : {type(e).__name__}")
+    return substitutions
+
+
 # ─────────────────────────────────────────────────────────────────
 # Upload Drive (optionnel)
 # ─────────────────────────────────────────────────────────────────
@@ -1320,7 +1369,7 @@ def upload_to_archive(local_path, subfolder, filename=None, root_id=None):
 # ─────────────────────────────────────────────────────────────────
 
 def _construire_pdf_tableau(rows, titre_html, nom_pdf, complet=True, vms_map=None, diff=False,
-                            prevision_map=None, entetes=None):
+                            prevision_map=None, entetes=None, causes=None):
     """Génère un PDF tableau pour la liste de lignes fournie. Retourne le chemin ou None.
 
     complet=True  : code-barres, libellé, J-1, ventes, théo, J, écart.
@@ -1328,6 +1377,7 @@ def _construire_pdf_tableau(rows, titre_html, nom_pdf, complet=True, vms_map=Non
                     stock restant si prevision_map fourni, + VMS si vms_map fourni).
     diff=True     : code-barres, libellé, J-1, J, différence (prioritaire sur complet).
     entetes       : intitulés de colonnes remplaçant ceux par défaut (même nombre).
+    causes        : {gencod: cause de l'écart} → colonne « Cause » (complet=True).
     """
     try:
         from reportlab.lib.pagesizes import A4
@@ -1370,6 +1420,10 @@ def _construire_pdf_tableau(rows, titre_html, nom_pdf, complet=True, vms_map=Non
     elif complet:
         col_widths = [108, 246, 33, 40, 33, 33, 34]  # ≈ 527 pt (marges 3mm, sans colonne gencod)
         hdr_txts = ['Code-barres', 'Libellé', 'J-1', 'Ventes', 'Théo', 'J', 'Écart']
+        if causes:
+            col_widths[1] -= 72
+            col_widths.append(72)
+            hdr_txts.append('Cause')
     elif prevision_map is not None and vms_map is not None:
         col_widths = [108, 170, 60, 75, 60, 54]  # ≈ 527 pt
         hdr_txts = ['Code-barres', 'Libellé', 'Stock du jour',
@@ -1428,7 +1482,7 @@ def _construire_pdf_tableau(rows, titre_html, nom_pdf, complet=True, vms_map=Non
                 Paragraph(str(int(s_theo)), small),
                 Paragraph(str(int(s_j)),  small),
                 Paragraph(f"{int(ecart):+d}", small),
-            ])
+            ] + ([Paragraph(causes.get(gencod, ''), small)] if causes else []))
         else:
             ligne = [bc_cell, Paragraph(lib, small), Paragraph(str(int(s_j)), small)]
             if prevision_map is not None:
@@ -1470,8 +1524,10 @@ def _construire_pdf_tableau(rows, titre_html, nom_pdf, complet=True, vms_map=Non
     return nom_pdf
 
 
-def generer_pdf_ecarts(compares, date_j1, date_debut=None):
-    """Génère un PDF des lignes ECART (trié |écart| desc). Retourne le chemin ou None."""
+def generer_pdf_ecarts(compares, date_j1, date_debut=None, substitutions=None):
+    """Génère un PDF des lignes ECART (trié |écart| desc). Retourne le chemin ou None.
+    substitutions : {gencod: quantité} (charger_substitutions), affichée en face
+    des écarts négatifs."""
     ecarts = [r for r in compares if r[6] == "ECART"]
     if not ecarts:
         return None
@@ -1482,7 +1538,9 @@ def generer_pdf_ecarts(compares, date_j1, date_debut=None):
                    else date_j1.strftime('%d/%m/%Y'))
     titre_html = (f"<b>Contrôle de stocks — {label_dates}</b>"
                   f"&nbsp;&nbsp;({len(ecarts)} écarts)")
-    return _construire_pdf_tableau(ecarts, titre_html, nom_pdf)
+    causes = {r[0]: f"Substitution : {substitutions[r[0]]:g}" for r in ecarts
+              if r[5] < 0 and r[0] in (substitutions or {})}
+    return _construire_pdf_tableau(ecarts, titre_html, nom_pdf, causes=causes)
 
 
 def generer_pdf_stock_insuffisant(stock_bas, date_courante, vms_map=None, prevision_map=None,
@@ -1793,6 +1851,9 @@ def main():
         v_prev, _ = generer_ventes(d)
         ventes_prevision.append(v_prev)
 
+    print("\nLecture des substitutions …")
+    substitutions = charger_substitutions([date_debut + timedelta(days=i) for i in range(nb_jours)])
+
     # 3. Comparaison — uniquement les 1087 gencods R1
     gencods_r1 = charger_gencods_r1()
     tous = gencods_r1 if gencods_r1 is not None else (set(stock_j1) | set(stock_j))
@@ -1812,8 +1873,11 @@ def main():
     sans_classeur = 0
     for gencod in sorted(tous):
         # Articles sans classeur (colonne « Classeur » vide dans le stock J,
-        # à défaut J-1) : exclus du contrôle (écarts et stocks insuffisants).
-        if not classeurs_stock.get(gencod, '').strip():
+        # à défaut J-1) : exclus du contrôle (écarts et stocks insuffisants),
+        # sauf si une substitution y a créé un écart négatif.
+        if (not classeurs_stock.get(gencod, '').strip()
+                and not (gencod in substitutions and gencod in stock_j1 and gencod in stock_j
+                         and stock_j[gencod] < max(0.0, stock_j1[gencod] - ventes.get(gencod, 0.0)))):
             sans_classeur += 1
             continue
         present_j1 = gencod in stock_j1
@@ -1907,7 +1971,7 @@ def main():
     nom_pdf_ecarts = None
     if nb_ecart > 0:
         print("\nGénération PDF écarts …")
-        nom_pdf_ecarts = generer_pdf_ecarts(compares, date_j1, date_debut)
+        nom_pdf_ecarts = generer_pdf_ecarts(compares, date_j1, date_debut, substitutions)
 
     date_courante = date.today()
     nom_pdf_stock_bas = None

@@ -138,8 +138,18 @@ def lire_manquants(chemin):
             "ean_subst": _ean(col(ligne, "ean substituant")),
             "libelle_subst": col(ligne, "libellé substituant"),
             "prix_subst": _float(col(ligne, "prix unitaire substituant")),
+            "qte_subst": _float(col(ligne, "quantité substitution")) or 0,
         })
     return resultat
+
+
+def quantites_substituees(lignes):
+    """{EAN substituant: quantité totale donnée} (lu par controle_stocks.py)."""
+    total = {}
+    for l in lignes:
+        if l["ean_subst"] and l["qte_subst"] > 0:
+            total[l["ean_subst"]] = total.get(l["ean_subst"], 0) + l["qte_subst"]
+    return total
 
 
 # ─────────────────────────────────────────────────────────────────
