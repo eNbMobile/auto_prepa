@@ -34,6 +34,7 @@ import arbitrage_fruits_legumes
 import confidentiel
 import envoi_morceaux
 import journal_runs
+import jours_fermes
 import livraison_drive
 import moteur_ombre
 import prepa_drive_degrade
@@ -2449,7 +2450,7 @@ _CRENEAUX_ENVOI_MATIN = {
 def _dans_creneau_envoi_matin(dt):
     """True si dt (datetime Paris) tombe dans le creneau d'envoi de
     l'anticipation du matin de son jour (cf. _CRENEAUX_ENVOI_MATIN)."""
-    creneau = _CRENEAUX_ENVOI_MATIN.get(dt.weekday())
+    creneau = _CRENEAUX_ENVOI_MATIN.get(jours_fermes.jour_horaire(dt))
     if not creneau:
         return False
     (h1, m1), (h2, m2) = creneau
@@ -2476,7 +2477,7 @@ def _trop_tard_pour_anticipation_jour(dossier_jj_mm, dossier_mm_aaaa, dt_recepti
     if (dossier_jj_mm, dossier_mm_aaaa) != (dt_reception.strftime("%d_%m"),
                                              dt_reception.strftime("%m_%Y")):
         return False
-    limite = _HEURES_LIMITE_ANTICIPATION_JOUR.get(dt_reception.weekday())
+    limite = _HEURES_LIMITE_ANTICIPATION_JOUR.get(jours_fermes.jour_horaire(dt_reception))
     if not limite:
         return False
     return (dt_reception.hour, dt_reception.minute) > limite

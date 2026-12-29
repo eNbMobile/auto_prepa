@@ -373,6 +373,8 @@ def _instant(texte):
     ("2026-12-29T05:59:00.4", True), ("2026-12-29T05:59:59", True),   # mardi
     ("2026-12-29T05:58:59.9", False), ("2026-12-29T06:00:00", False),
     ("2026-12-29T04:59:10", False),
+    ("2026-12-30T04:59:00", True), ("2026-12-30T05:59:00", False),    # exception : 4 h 59
+    ("2026-12-31T04:59:00", False), ("2026-12-31T05:59:00", True),
     ("2027-01-02T04:59:00", True), ("2027-01-02T05:59:00", False),    # samedi
     ("2027-01-03T05:59:00", False), ("2026-07-01T05:59:00", True),    # dimanche ; été
 ])
@@ -393,8 +395,11 @@ def test_planning_du_telephone(env, quand, lance):
 
 def test_planning_identique_a_celui_du_worker():
     with open(os.path.join(ICI, "cloudflare/gmail-push-worker/src/index.js"), encoding="utf-8") as f:
-        worker = {(tuple(sorted((int(j) - 1) % 7 for j in jours.split(","))), int(heure))
-                  for jours, heure in re.findall(
-                      r"nom: 'anticipation_commandes', jours: \[([\d, ]+)\], heure: (\d+)", f.read())}
+        source = f.read()
+    dates = re.findall(r"\d\d/\d\d/\d{4}", re.search(r"const HORAIRE_SAMEDI = \[(.*?)\]", source)[1])
+    assert set(dates) == {d.strftime("%d/%m/%Y") for d in rt.jours_fermes.HORAIRE_SAMEDI}
+    worker = {(tuple(sorted((int(j) - 1) % 7 for j in jours.split(","))), int(heure))
+              for jours, heure in re.findall(
+                  r"nom: 'anticipation_commandes', jours: \[([\d, ]+)\], heure: (\d+)", source)}
     assert worker == {(jours, heure) for _, jours, heure, _ in rt.PLANNING}
     assert {minute for *_, minute in rt.PLANNING} == {59}
