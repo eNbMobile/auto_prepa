@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Écarts de stock dus aux substitutions : quantités lues dans les manquants
-archivés, colonne « Cause » du PDF, produits sans classeur signalés."""
+archivés, colonne « Cause » du PDF, produits sans classeur contrôlés."""
 import contextlib
 import io
 import os
@@ -69,8 +69,8 @@ class TestQuantites(unittest.TestCase):
 
 class TestControle(unittest.TestCase):
     def test_controle_complet(self):
-        """A : écart de substitution ; B : écart sans cause ; C : sans classeur,
-        substitué → signalé ; D : sans classeur, non substitué → exclu."""
+        """A : écart de substitution ; B : écart sans cause ; C et D :
+        sans classeur, contrôlés comme les autres."""
         def xlsx(nom, stocks):
             wb = openpyxl.Workbook()
             wb.active.append(["Gencod", "Libellé étiquette", "Classeur", "Stock UC"])
@@ -84,7 +84,7 @@ class TestControle(unittest.TestCase):
             try:
                 cl = "DRIVE EPICERIE"
                 xlsx("j1.xlsx", [(A, cl, 50), (B, cl, 50), (C, "", 50), (D, "", 50)])
-                xlsx("j.xlsx", [(A, cl, 45), (B, cl, 49), (C, "", 49), (D, "", 49)])
+                xlsx("j.xlsx", [(A, cl, 45), (B, cl, 49), (C, "", 49), (D, "", 1)])
                 envoi = mock.Mock()
                 with mock.patch.multiple(
                         cs, _charger_config=mock.DEFAULT, upload_to_archive=mock.DEFAULT,
@@ -104,12 +104,13 @@ class TestControle(unittest.TestCase):
                                        capture_output=True, text=True).stdout
             finally:
                 os.chdir(origine)
-        self.assertEqual(nb, 3)
+        self.assertEqual(nb, 4)
         self.assertIn("Cause", texte)
         self.assertEqual(texte.count("Substitution :"), 2)
         self.assertIn("Substitution : 3", texte)
         self.assertIn(C, texte)
-        self.assertNotIn(D, texte)
+        self.assertIn(D, texte)
+        self.assertEqual(envoi.call_args.args[7], 0)  # pas en stocks insuffisants
 
 
 if __name__ == "__main__":
