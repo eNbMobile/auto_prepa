@@ -78,8 +78,10 @@ Insuffisants, Cumul Ventes Semaine et Manquants** s'exécutent aussi sur le tél
 `~/.auto_prepa/taches/<nom>/`). L'anticipation (lundi à vendredi 5 h 59, samedi
 4 h 59), la routine du soir (lundi à samedi, 21 h), la collecte des EAN (`collecte_ean`, chaque jour, 22 h) et le cumul de la semaine (dimanche, 23 h) sont lancés directement par le planning du
 worker `gmailpush` (`PLANNING`), sans run GitHub ; GitHub ne les exécute que si le
-téléphone ne répond pas. Pour l'anticipation, le worker vérifie en plus que le
-téléphone va au bout (`GET /etat/<demande>`), sinon GitHub l'envoie. Lancé à la main sur GitHub, le workflow propose d'abord la tâche au téléphone
+téléphone ne répond pas. L'anticipation est d'abord lancée par le téléphone
+lui-même, à la seconde près (`PLANNING` de `relais_telephone.py`, mêmes horaires
+que le worker, dont la demande porte le même numéro et est alors ignorée). Le worker vérifie en plus que le
+téléphone va au bout (`GET /etat/<demande>`), sinon GitHub envoie l'anticipation. Lancé à la main sur GitHub, le workflow propose d'abord la tâche au téléphone
 (`confier_telephone.py`), et ne l'exécute lui-même que si le téléphone ne la
 prend pas. Une tâche qui échoue ou est interrompue est repassée à GitHub ; pour
 la routine du soir, seulement les étapes en échec. L'étape « Alerte R2 » lit

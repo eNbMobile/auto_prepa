@@ -26,6 +26,7 @@ workflow_dispatch) avant de passer par GitHub. Ce service :
   - exécute les tâches de TACHES (POST /tache/<nom>, paramètres du workflow du
     même nom) : routine du soir, nomenclature, stocks insuffisants, cumul de la
     semaine, manquants, repassées au workflow en cas d'échec ;
+  - lance lui-même l'anticipation du matin à l'heure prévue (PLANNING) ;
   - surveille la batterie du téléphone et prévient par mail (alerte_batterie.py) ;
   - dépose sur Drive (Archives/logs_WF) le journal de tout ce qu'il fait.
 
@@ -55,6 +56,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from zoneinfo import ZoneInfo
 
 import alerte_batterie
 import jours_fermes
@@ -1317,6 +1319,43 @@ def boucle_taches(nom, arret):
         arret.wait(1)
 
 
+# ── Planning ─────────────────────────────────────────────────────────────────
+
+# Lancées par le téléphone lui-même, à la seconde près : le cron Cloudflare du
+# worker gmailpush arrive jusqu'à 40 s en retard et ne sert plus que de secours.
+# Mêmes horaires que son PLANNING : jours (0 = lundi), heure et minute de Paris.
+PLANNING = [
+    ("anticipation_commandes", (0, 1, 2, 3, 4), 5, 59),
+    ("anticipation_commandes", (5,), 4, 59),
+]
+RETARD_MAX_PLANNING_S = 60       # au-delà (relais arrêté, téléphone gelé), le worker s'en charge
+_TZ_PARIS = ZoneInfo("Europe/Paris")
+
+
+def lancer_planning(maintenant):
+    """Met en file les tâches dont l'heure vient de sonner. Même numéro que la
+    demande du worker (lancerPlanifiee), qui est donc ignorée ensuite."""
+    paris = datetime.datetime.fromtimestamp(maintenant, _TZ_PARIS)
+    for nom, jours, heure, minute in PLANNING:
+        prevue = paris.replace(hour=heure, minute=minute, second=0, microsecond=0).timestamp()
+        if paris.weekday() not in jours or not 0 <= maintenant - prevue < RETARD_MAX_PLANNING_S:
+            continue
+        numero = f"cron-{nom}-{int(prevue) * 1000}"
+        if os.path.exists(os.path.join(DOSSIER_VUES, numero)):
+            continue
+        journal(f"{nom} : lancé à l'heure prévue par le téléphone")
+        deposer_tache(nom, inputs_tache(nom, {}), numero)
+
+
+def boucle_planning(arret):
+    while not arret.is_set():
+        try:
+            lancer_planning(time.time())
+        except Exception as e:
+            journal(f"erreur inattendue (planning, {type(e).__name__})")
+        arret.wait(1)
+
+
 # ── Batterie ─────────────────────────────────────────────────────────────────
 
 def envoyer_mail_batterie(sujet, texte):
@@ -1471,6 +1510,7 @@ def main():
     threading.Thread(target=boucle_controles, args=(arret,), daemon=True).start()
     for nom in TACHES:
         threading.Thread(target=boucle_taches, args=(nom, arret), daemon=True).start()
+    threading.Thread(target=boucle_planning, args=(arret,), daemon=True).start()
     threading.Thread(target=boucle_batterie, args=(arret,), daemon=True).start()
     threading.Thread(target=boucle_journaux, args=(arret,), daemon=True).start()
     serveur = ThreadingHTTPServer(("127.0.0.1", PORT), creer_gestionnaire(file_runs))

@@ -35,6 +35,7 @@ import re
 import sys
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -56,6 +57,7 @@ _VISUELS_BASE_URL = "https://visuels.coopu.workers.dev/"
 def _url_visuel(gencod, ext):
     return f"{_VISUELS_BASE_URL}{gencod}{ext}"
 _PHOTO_EXTENSIONS = (".png",)
+_PHOTOS_EN_PARALLELE = 8
 
 # Lettres d'anticipation dont le rayon est connu : format PDF dedie (photo,
 # code-barres, prix, ...). Les lettres absentes d'ici (rayon pas encore
@@ -584,6 +586,11 @@ def _generer_pdf_rayons(produits_pdf, dossier_jj_mm, date_complete, ordre_chemin
                     ('TOPPADDING',    (0, 1), (-1, 1), 2),
                 ]),
             )
+
+        # Photos telechargees d'avance en parallele : la boucle les lit en cache.
+        with ThreadPoolExecutor(_PHOTOS_EN_PARALLELE) as pool:
+            list(pool.map(lambda gencod: _telecharger_photo(gencod, cache_photos, erreurs_photos),
+                          [g['gencod'] for g in groupes if g['gencod']]))
 
         for g in groupes:
             gencod = g['gencod']
