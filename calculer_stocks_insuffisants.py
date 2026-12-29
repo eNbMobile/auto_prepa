@@ -258,6 +258,7 @@ def main():
         sys.exit(1)
     stock_j1, libelles, classeurs = cs.lire_stock(f_j1, classeur_requis=False)
     print(f"  → {len(stock_j1)} gencods")
+    cs.utiliser_adresses_exports(f_j1)
 
     ventes_jours = []
     for d in jours:
