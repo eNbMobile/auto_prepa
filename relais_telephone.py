@@ -1338,7 +1338,7 @@ def lancer_planning(maintenant):
     paris = datetime.datetime.fromtimestamp(maintenant, _TZ_PARIS)
     for nom, jours, heure, minute in PLANNING:
         prevue = paris.replace(hour=heure, minute=minute, second=0, microsecond=0).timestamp()
-        if paris.weekday() not in jours or not 0 <= maintenant - prevue < RETARD_MAX_PLANNING_S:
+        if jours_fermes.jour_horaire(paris) not in jours or not 0 <= maintenant - prevue < RETARD_MAX_PLANNING_S:
             continue
         numero = f"cron-{nom}-{int(prevue) * 1000}"
         if os.path.exists(os.path.join(DOSSIER_VUES, numero)):

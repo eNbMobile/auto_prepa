@@ -11,6 +11,15 @@ from datetime import date, datetime, timedelta
 
 _FICHIER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "jours_fermes.txt")
 
+# Jours où l'anticipation suit exceptionnellement l'horaire du samedi (4 h 59) ;
+# mêmes dates que HORAIRE_SAMEDI du worker gmailpush (src/index.js).
+HORAIRE_SAMEDI = {date(2026, 12, 30)}
+
+
+def jour_horaire(dt):
+    """Jour de la semaine (0 = lundi) dont l'anticipation suit l'horaire à la date dt."""
+    return 5 if dt.date() in HORAIRE_SAMEDI else dt.weekday()
+
 
 def charger_jours_fermes(chemin=_FICHIER):
     jours = set()

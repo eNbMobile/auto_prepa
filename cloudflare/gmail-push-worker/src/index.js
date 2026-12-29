@@ -182,6 +182,9 @@ const PLANNING = [
   { nom: 'collecte_ean', jours: [0, 1, 2, 3, 4, 5, 6], heure: 22 },
   { nom: 'cumul_ventes_semaine', jours: [0], heure: 23 },
 ];
+// Jours où l'anticipation suit exceptionnellement l'horaire du samedi (4 h 59) ;
+// mêmes dates que HORAIRE_SAMEDI de jours_fermes.py.
+const HORAIRE_SAMEDI = ['30/12/2026'];
 const PAUSE_ESSAIS_MS = 10 * 1000;
 const PAUSE_SURVEILLANCE_MS = 30 * 1000; // 20 fois, soit 10 min au plus
 // Tant que l'ancien cronjob externe n'est pas désactivé, la même tâche arrive
@@ -197,7 +200,9 @@ function tachesPrevues(instant) {
   }).formatToParts(new Date(instant));
   const lire = (type) => paris.find((p) => p.type === type).value;
   const jour = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(lire('weekday'));
-  return PLANNING.filter((t) => t.heure === Number(lire('hour')) && t.jours.includes(jour))
+  const jourDe = (nom) => (nom === 'anticipation_commandes'
+    && HORAIRE_SAMEDI.includes(dateParis(instant)) ? 6 : jour);
+  return PLANNING.filter((t) => t.heure === Number(lire('hour')) && t.jours.includes(jourDe(t.nom)))
     .map((t) => t.nom);
 }
 

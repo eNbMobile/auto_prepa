@@ -61,6 +61,8 @@ class TestCreneauEnvoiMatin(unittest.TestCase):
             (datetime(2026, 10, 31, 5, 2, 0, tzinfo=_TZ), True),    # samedi
             (datetime(2026, 10, 31, 6, 0, 0, tzinfo=_TZ), False),
             (datetime(2026, 11, 1, 6, 0, 0, tzinfo=_TZ), False),    # dimanche
+            (datetime(2026, 12, 30, 5, 0, 0, tzinfo=_TZ), True),    # mercredi avance a 4h59
+            (datetime(2026, 12, 30, 6, 0, 0, tzinfo=_TZ), False),
             (datetime(2026, 11, 1, 5, 0, 0, tzinfo=_TZ), False),
         ]
         for dt, attendu in cas:
