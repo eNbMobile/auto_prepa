@@ -193,6 +193,14 @@ const DELAI_DOUBLON_MS = 5 * 60 * 1000;
 
 const pause = (ms) => new Promise((suite) => setTimeout(suite, ms));
 
+/** Heure prévue d'un cron du planning, à la minute pile : scheduledTime peut ne
+ *  pas être arrondi, et le numéro de la demande doit être celui du téléphone
+ *  (lancer_planning de relais_telephone.py), qui l'ignore s'il l'a déjà faite. */
+function heurePrevue(cron, instant) {
+  const minute = parseInt(cron, 10) * MINUTE_MS;
+  return Math.floor((instant - minute) / HEURE_MS) * HEURE_MS + minute;
+}
+
 /** Tâches du planning à lancer à cet instant (été comme hiver). */
 function tachesPrevues(instant) {
   const paris = new Intl.DateTimeFormat('en-GB', {
@@ -1017,8 +1025,8 @@ export default {
 
   async scheduled(event, env, ctx) {
     if (CRONS_PLANNING.includes(event.cron)) {
-      await Promise.all(tachesPrevues(event.scheduledTime)
-        .map((nom) => lancerPlanifiee(env, nom, event.scheduledTime)));
+      const instant = heurePrevue(event.cron, event.scheduledTime);
+      await Promise.all(tachesPrevues(instant).map((nom) => lancerPlanifiee(env, nom, instant)));
     } else if (event.cron === '17 3 * * *') {
       ctx.waitUntil(lancer(env, 'gmail_watch.yml', {}));
     } else {

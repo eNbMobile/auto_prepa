@@ -2,6 +2,8 @@
 import json
 import os
 import re
+import shutil
+import subprocess
 import threading
 import time
 import urllib.error
@@ -403,3 +405,16 @@ def test_planning_identique_a_celui_du_worker():
                   r"nom: 'anticipation_commandes', jours: \[([\d, ]+)\], heure: (\d+)", source)}
     assert worker == {(jours, heure) for _, jours, heure, _ in rt.PLANNING}
     assert {minute for *_, minute in rt.PLANNING} == {59}
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node absent")
+@pytest.mark.parametrize("cron, retard_ms", [
+    ("59 2-4 * * *", 0), ("59 2-4 * * *", 38_412), ("59 2-4 * * *", 75_000), ("0 19-22 * * *", 12_345)])
+def test_numero_du_worker_a_la_minute_pile(cron, retard_ms):
+    with open(os.path.join(ICI, "cloudflare/gmail-push-worker/src/index.js"), encoding="utf-8") as f:
+        fonction = re.search(r"function heurePrevue.*?\n}\n", f.read(), re.S).group()
+    prevue = int(_instant("2026-12-31T05:59:00" if cron.startswith("59") else "2026-12-31T21:00:00")) * 1000
+    sortie = subprocess.run(["node", "-e", "const MINUTE_MS = 60000, HEURE_MS = 3600000;" + fonction
+                             + f"console.log(heurePrevue('{cron}', {prevue + retard_ms}))"],
+                            capture_output=True, text=True, check=True).stdout
+    assert int(sortie) == prevue
