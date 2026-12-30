@@ -2,6 +2,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -146,6 +147,16 @@ class TestManquants(unittest.TestCase):
         self.assertEqual(m.choisir_source(fichiers)["name"],
                          "substitutions_shortages_list_20261212.xlsx")
         self.assertIsNone(m.choisir_source(fichiers[1:2]))
+
+    def test_attendre_source(self):
+        fichier = {"name": "substitutions_shortages_list_20261230.csv", "modifiedTime": "2026-12-30T16:53:26Z"}
+        with mock.patch.object(m, "PAUSE_SOURCE_S", 0):
+            # Fichier arrivé après le lancement.
+            lister = mock.Mock(side_effect=[[], [], [fichier]])
+            self.assertEqual(m.attendre_source(lister), fichier)
+            self.assertEqual(lister.call_count, 3)
+            with mock.patch.object(m, "ATTENTE_SOURCE_S", 0):
+                self.assertIsNone(m.attendre_source(lambda: []))
 
     def test_produit_inconnu_hygiene_en_dph(self):
         inconnu = lambda e: m.SANS_RAYON

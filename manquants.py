@@ -40,6 +40,7 @@ import io
 import os
 import re
 import sys
+import time
 
 import confidentiel
 import controle_stocks as cs
@@ -58,7 +59,9 @@ SOUS_DOSSIER_PREPARATEURS = "préparateurs"  # …/manquants/préparateurs/MM_AA
 # salée, liquides, DPH. Un produit de ces rayons sans personne est « À ATTRIBUER ».
 RAYONS_ELDPH = "LMGJ"
 SANS_RAYON = "~"
-
+# Attente du fichier source s'il n'est pas encore arrivé sur Drive.
+ATTENTE_SOURCE_S = 120
+PAUSE_SOURCE_S = 5
 
 # ─────────────────────────────────────────────────────────────────
 # Lecture du fichier source
@@ -626,6 +629,20 @@ def choisir_source(fichiers):
     return max(sources, key=lambda f: ("".join(_jour_source(f["name"]) or ()), f["modifiedTime"]))
 
 
+def attendre_source(lister):
+    """Fichier source, attendu jusqu'à ATTENTE_SOURCE_S : la tâche est parfois
+    lancée pendant que le fichier est encore en cours d'envoi sur Drive."""
+    fin = time.monotonic() + ATTENTE_SOURCE_S
+    source = choisir_source(lister())
+    if not source:
+        print(f"Fichier {PREFIXE_SOURCE} pas encore dans {DOSSIER_GITHUB}/{DOSSIER_MANQUANTS} :"
+              f" attente de {ATTENTE_SOURCE_S} s au plus.", flush=True)
+    while not source and time.monotonic() < fin:
+        time.sleep(PAUSE_SOURCE_S)
+        source = choisir_source(lister())
+    return source
+
+
 def _deposer(svc, chemin, dossier_id, nom_fichier, mime):
     from googleapiclient.http import MediaFileUpload
     existant = svc.files().list(
@@ -652,10 +669,9 @@ def main_drive():
         print(f"ERREUR : dossier Drive {DOSSIER_GITHUB}/{DOSSIER_MANQUANTS} introuvable.")
         return 1
     confidentiel.masquer(github_id, dossier_id)
-    fichiers = svc.files().list(
+    source = attendre_source(lambda: svc.files().list(
         q=f"'{dossier_id}' in parents and trashed=false",
-        fields="files(id,name,modifiedTime)", pageSize=1000).execute().get("files", [])
-    source = choisir_source(fichiers)
+        fields="files(id,name,modifiedTime)", pageSize=1000).execute().get("files", []))
     if not source:
         print(f"ERREUR : aucun fichier {PREFIXE_SOURCE} dans {DOSSIER_GITHUB}/{DOSSIER_MANQUANTS}.")
         return 1
