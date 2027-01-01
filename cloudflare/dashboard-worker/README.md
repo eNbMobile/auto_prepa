@@ -16,9 +16,10 @@ Les workflows disponibles sur la page :
 | **Manquants** | téléphone (`relais_telephone.py`), `manquants.yml` en secours | aucun choix : PDF, une feuille par personne (répartition lue dans la feuille Google Sheets « Manquants - répartition par prénom »), des ruptures et substitutions du fichier `substitutions_shortages_list_AAAAMMJJ` déposé dans Drive GITHUB/Manquants (déposé dans le même dossier), quantités et CA par préparateur et fichier traité tel quel dans MobUDrive_Config/Archives/manquants/MM_AAAA/ (`manquants_preparateurs_JJ_MM.csv`, `manquants_JJ_MM.csv`) |
 | **Visuels manquants** | aucun (worker et bucket R2 `visuels`) | 10 produits sans visuel à la fois, les plus commandés d'abord : lien Courses U, adresse de la photo collée (reprise en 400 px), image collée ou choisie, aperçu puis validation. Convertie en PNG de 400 px dans le navigateur, elle est écrite dans le bucket sans jamais remplacer un visuel existant. « Introuvable » : le produit n'est plus proposé. Liste calculée chaque soir par `collecte_ean.py` |
 | **Relais GitHub** | aucun (Durable Object du worker `gmailpush`) | suspendre sans limite, pendant une durée ou jusqu'à une heure (Paris) ; réactiver. Actif : téléphone muet, GitHub prend le relais après l'attente prévue pour la tâche (README de `gmail-push-worker`). Suspendu : GitHub ne lance plus rien à sa place, y compris depuis `wf2` ; toutes les demandes attendent le retour du téléphone, et les délais repartent de zéro à la fin de la suspension. Un échec signalé par le téléphone est toujours repassé à GitHub |
+| **Batterie du téléphone** | aucun (Durable Object du worker `gmailpush`) | courbe du niveau sur 24 h, 48 h ou 7 jours, périodes de charge en fond. Un relevé toutes les 15 min, envoyé par le téléphone avec son battement (gardé puis envoyé au retour du réseau) |
 
 Une variante **`wf2`** (dossier `cloudflare/dashboard2-worker`) reprend exactement
-cette page, sans les cartes « Générer Ventes », « Visuels manquants » et « Relais GitHub » : voir son README.
+cette page, sans les cartes « Générer Ventes », « Visuels manquants », « Relais GitHub » et « Batterie du téléphone » : voir son README.
 
 Chaque carte se lance indépendamment, sans recharger la page : le résultat
 (succès ou erreur) s'affiche sous le bouton, avec un lien vers le run

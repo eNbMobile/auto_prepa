@@ -10,7 +10,7 @@ Le lien « Voir tous les runs sur GitHub Actions » du bas de page est aussi
 retiré (le lien « Voir le run » affiché après un lancement reste).
 
 Il n'y a pas de code propre à `wf2` : `wrangler.toml` pointe sur
-`../dashboard-worker/src/index.js` et définit `MASQUER = "generer_ventes,visuels_manquants,relais_github"` et
+`../dashboard-worker/src/index.js` et définit `MASQUER = "generer_ventes,visuels_manquants,relais_github,batterie"` et
 `SANS_LIEN_RUNS = "1"`.
 Toute évolution de `wf` (nouvelle carte, correction) profite donc à `wf2` au
 prochain déploiement.
