@@ -6,8 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       taches:
-        description: "Tâche(s) concernée(s)"
-        required: true
+        description: "Tâche(s) concernée(s) (vide : téléphone hors ligne)"
+        required: false
+        default: ""
         type: string
       suite:
         description: "Ce qui va se passer"
