@@ -84,6 +84,8 @@ chaque run au téléphone avant GitHub :
   | toutes les autres | 1 h | 1 min |
 
   Pendant l'attente, la demande est rendue au téléphone à son premier battement.
+  Même sans demande en attente, un mail « Téléphone hors ligne » part après
+  15 min sans battement, une fois par coupure (`DELAI_SILENCE_MS`).
   Le mail est envoyé par `alerte_telephone.yml`. Un cycle aut_prep pris par le
   téléphone mais resté bloqué 20 min part toujours sur GitHub ;
 - **secours suspendu** (carte « Relais GitHub » de la page `wf`, sans limite ou

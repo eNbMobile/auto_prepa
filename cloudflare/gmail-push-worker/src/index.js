@@ -57,6 +57,8 @@
  * Téléphone muet : GitHub attend selon la tâche (DELAIS). La demande est gardée
  * par le Debounce, rendue au téléphone à son premier battement, sinon lancée sur
  * GitHub à l'échéance ; un mail prévient (alerte_telephone.yml).
+ * Sans aucune demande en attente, un mail part aussi après DELAI_SILENCE_MS sans
+ * battement, une fois par coupure.
  * La carte « Relais GitHub » du worker wf suspend ce secours, sans limite ou
  * jusqu'à une heure donnée : toutes les demandes attendent alors le téléphone
  * (AGES_MAX). Les délais repartent de zéro à la fin de la suspension. Un échec
@@ -79,6 +81,9 @@ const DELAI_BLOCAGE_MS = 20 * 60 * 1000;
 // Téléphone considéré hors service sans battement depuis ce délai (il en envoie
 // un par minute) : on passe directement par GitHub.
 const DELAI_BATTEMENT_MS = 3 * 60 * 1000;
+// Mail « téléphone hors ligne » sans battement depuis ce délai, même si aucune
+// tâche ne l'attend (assez long pour ignorer un redémarrage).
+const DELAI_SILENCE_MS = 15 * 60 * 1000;
 // Adresse du relais vue depuis le tunnel (cloudflared tourne sur le téléphone).
 const URL_TELEPHONE = 'http://127.0.0.1:8787/lancer';
 // Le téléphone doit seulement accepter la demande (le traitement se fait ensuite
@@ -333,7 +338,8 @@ async function proposer(env, chemin, inputs, identifiant) {
 async function alerter(env, noms, suite) {
   const taches = [...new Set(noms.map(libelle))].join(', ');
   const ok = await lancer(env, 'alerte_telephone.yml', { taches, suite }).catch(() => false);
-  console.log(`mail d'alerte (${taches}) : ${ok ? 'demandé' : 'échec'}`);
+  console.log(`mail d'alerte (${taches || 'hors ligne'}) : ${ok ? 'demandé' : 'échec'}`);
+  return ok;
 }
 
 /** Téléphone muet : { action: 'github' | 'reporte', heure, suspendu }. */
@@ -488,6 +494,23 @@ export class Debounce {
       .map(([cle, a]) => [cle, { ...a, recu: a.recu ?? a.github - AUTRES.github }]);
   }
 
+  /** Heure du mail « hors ligne », ou null (déjà envoyé, suspendu, jamais vu).
+   *  `silence` : 'envoye', ou heure du nouvel essai ; effacé au battement. */
+  async echeanceSilence({ battement, suspendu }) {
+    const silence = await this.ctx.storage.get('silence');
+    if (!battement || suspendu || silence === 'envoye') return null;
+    return silence ?? battement + DELAI_SILENCE_MS;
+  }
+
+  async verifierSilence() {
+    const e = await this.etat();
+    const echeance = await this.echeanceSilence(e);
+    if (echeance === null || Date.now() < echeance) return;
+    const ok = await alerter(this.env, [], `Dernier signe de vie : le ${dateParis(e.battement)} à `
+      + `${heureParis(e.battement)}. GitHub prend le relais des tâches en attendant son retour.`);
+    await this.ctx.storage.put('silence', ok ? 'envoye' : Date.now() + DELAI_SILENCE_MS);
+  }
+
   /** Règle l'unique alarme sur la prochaine échéance (garde-fou, mail, GitHub). */
   async programmer() {
     const e = await this.etat();
@@ -498,6 +521,8 @@ export class Debounce {
     for (const [, a] of e.suspendu ? [] : await this.attentes()) {
       echeances.push(a.github, a.mail ?? a.github);
     }
+    const silence = await this.echeanceSilence(e);
+    if (silence !== null) echeances.push(silence);
     if (echeances.length) await this.ctx.storage.setAlarm(Math.max(Date.now(), Math.min(...echeances)));
     else await this.ctx.storage.deleteAlarm();
   }
@@ -663,9 +688,12 @@ export class Debounce {
 
     if (url.pathname === '/battement') {
       await this.ctx.storage.put('battement', now);
+      await this.ctx.storage.delete('silence');
       if ((e.reporte && !e.inFlight) || (await this.attentes()).length) {
         await this.ctx.storage.put('retour', true);
         await this.ctx.storage.setAlarm(now);
+      } else if (await this.ctx.storage.getAlarm() === null) {
+        await this.programmer();   // l'alarme se recale ensuite d'elle-même
       }
       return Response.json({ action: 'ok' });
     }
@@ -729,6 +757,7 @@ export class Debounce {
     }
     await this.traiterEcheances();
     await this.gardeFou();
+    await this.verifierSilence();
     await this.programmer();
   }
 
