@@ -84,6 +84,8 @@ const DELAI_BATTEMENT_MS = 3 * 60 * 1000;
 // Mail « téléphone hors ligne » sans battement depuis ce délai, même si aucune
 // tâche ne l'attend (assez long pour ignorer un redémarrage).
 const DELAI_SILENCE_MS = 15 * 60 * 1000;
+// Historique de la batterie (carte « Batterie du téléphone » du worker wf).
+const AGE_MAX_BATTERIE_MS = 7 * 24 * 60 * 60 * 1000;
 // Adresse du relais vue depuis le tunnel (cloudflared tourne sur le téléphone).
 const URL_TELEPHONE = 'http://127.0.0.1:8787/lancer';
 // Le téléphone doit seulement accepter la demande (le traitement se fait ensuite
@@ -494,6 +496,21 @@ export class Debounce {
       .map(([cle, a]) => [cle, { ...a, recu: a.recu ?? a.github - AUTRES.github }]);
   }
 
+  /** Ajoute les relevés [heure ms, niveau, branché, température] reçus avec un
+   *  battement. Un relevé renvoyé (réponse perdue) remplace le même ; un relevé
+   *  illisible est ignoré : il ne doit jamais faire échouer le battement. */
+  async noterBatterie(releves, now) {
+    const valides = (Array.isArray(releves) ? releves : []).filter((r) => Array.isArray(r)
+      && Number.isInteger(r[0]) && r[0] <= now + 5 * MINUTE_MS
+      && Number.isInteger(r[1]) && r[1] >= 0 && r[1] <= 100
+      && typeof r[2] === 'boolean' && Number.isFinite(r[3]));
+    if (!valides.length) return;
+    const tous = new Map([...(await this.ctx.storage.get('batterie')) || [], ...valides]
+      .map((r) => [r[0], r.slice(0, 4)]));
+    await this.ctx.storage.put('batterie', [...tous.values()]
+      .filter((r) => r[0] > now - AGE_MAX_BATTERIE_MS).sort((a, b) => a[0] - b[0]).slice(-1000));
+  }
+
   /** Heure du mail « hors ligne », ou null (déjà envoyé, suspendu, jamais vu).
    *  `silence` : 'envoye', ou heure du nouvel essai ; effacé au battement. */
   async echeanceSilence({ battement, suspendu }) {
@@ -689,6 +706,8 @@ export class Debounce {
     if (url.pathname === '/battement') {
       await this.ctx.storage.put('battement', now);
       await this.ctx.storage.delete('silence');
+      const corps = await request.json().catch(() => null);
+      await this.noterBatterie(corps && corps.batterie, now);
       if ((e.reporte && !e.inFlight) || (await this.attentes()).length) {
         await this.ctx.storage.put('retour', true);
         await this.ctx.storage.setAlarm(now);
@@ -696,6 +715,10 @@ export class Debounce {
         await this.programmer();   // l'alarme se recale ensuite d'elle-même
       }
       return Response.json({ action: 'ok' });
+    }
+
+    if (url.pathname === '/batterie') {
+      return Response.json(await this.ctx.storage.get('batterie') || []);
     }
 
     if (url.pathname === '/reporter') {
@@ -966,7 +989,9 @@ export default {
     // Battement du téléphone (une fois par minute) : prouve qu'il est en service.
     if (url.pathname === '/battement') {
       if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
-      await debounce(env).fetch('https://debounce/battement', { method: 'POST' });
+      await debounce(env).fetch('https://debounce/battement', {
+        method: 'POST', body: await request.text(),   // { batterie } : relevés à garder
+      });
       return new Response(null, { status: 204 });
     }
 

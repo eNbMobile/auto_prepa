@@ -37,6 +37,7 @@ GMAIL_PUSH_TOKEN, TELEPHONE_TOKEN ; facultatives : GMAILPUSH_URL, RELAIS_PORT.
 Dépôt public : les logs de ce service restent sur le téléphone et sur Drive,
 et lui-même n'affiche jamais le contenu d'un run (seulement code de sortie et durée).
 """
+import collections
 import datetime
 import hmac
 import io
@@ -94,6 +95,7 @@ INTERVALLE_BATTEMENT_S = 60
 INTERVALLE_BATTERIE_S = 15 * 60
 INTERVALLE_RELEVE_BATTERIE_S = 3600  # relevé au journal, hors changement
 DUREE_MAX_MAIL_BATTERIE_S = 2 * 60
+RELEVES_BATTERIE_GARDES = 7 * 24 * 4   # sans réseau : envoyés au retour (7 jours)
 LOGS_GARDES = 200                  # derniers logs de run conservés
 USER_AGENT = "enbmobile-auto-prepa-telephone"  # le défaut Python est bloqué par Cloudflare
 
@@ -191,10 +193,25 @@ def url_worker(chemin):
 
 # ── Battement ────────────────────────────────────────────────────────────────
 
+# Relevés de batterie pas encore reçus par le worker (historique de la page wf) :
+# [heure en ms, niveau, branché, température].
+_RELEVES_BATTERIE = collections.deque(maxlen=RELEVES_BATTERIE_GARDES)
+
+
+def envoyer_battement():
+    releves = list(_RELEVES_BATTERIE)
+    _post(url_worker("/battement"), {"batterie": releves} if releves else {}, timeout=10)
+    for releve in releves:
+        try:
+            _RELEVES_BATTERIE.remove(releve)
+        except ValueError:
+            pass   # déjà sorti de la file, pleine
+
+
 def boucle_battement(arret):
     while not arret.is_set():
         try:
-            _post(url_worker("/battement"), {}, timeout=10)
+            envoyer_battement()
         except Exception as e:
             journal(f"battement non envoyé ({type(e).__name__})")
         arret.wait(INTERVALLE_BATTEMENT_S)
@@ -1396,6 +1413,9 @@ def boucle_batterie(arret):
             time.sleep(1)   # l'envoi d'un bon passe avant
         try:
             mesure = verifier_batterie(suivi)
+            if mesure:
+                _RELEVES_BATTERIE.append([int(time.time() * 1000), mesure["niveau"],
+                                          mesure["branche"], mesure["temperature"]])
             etat = mesure and mesure["branche"]
             if etat != branche or time.time() - releve >= INTERVALLE_RELEVE_BATTERIE_S:
                 journal(f"batterie : {alerte_batterie.decrire(mesure)}")

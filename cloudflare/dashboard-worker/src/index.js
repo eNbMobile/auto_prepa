@@ -397,6 +397,20 @@ async function routeRelais(request, env) {
   }
 }
 
+/** Carte « Batterie du téléphone » : relevés gardés 7 jours par le worker gmailpush. */
+async function routeBatterie(request, env) {
+  if (request.method !== 'GET') return json({ ok: false, message: 'Méthode non autorisée.' }, 405);
+  try {
+    const objet = env.DEBOUNCE.get(env.DEBOUNCE.idFromName('unique'));
+    const reponse = await objet.fetch('https://debounce/batterie');
+    if (!reponse.ok) throw new Error(`HTTP ${reponse.status}`);
+    return json({ ok: true, releves: await reponse.json() });
+  } catch (err) {
+    console.log(`batterie : ${err && err.message}`);
+    return json({ ok: false, message: 'Historique inaccessible. Réessaie.' }, 502);
+  }
+}
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -508,6 +522,28 @@ const PAGE = `<!doctype html>
   .produit .actions > .principal { background: var(--accent); border-color: var(--accent); color: #fff; }
   .produit img { display: block; max-width: 200px; max-height: 200px; margin: 0 0 8px; background: #fff; }
   .produit.fait { opacity: 0.6; }
+  .bat-tete { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; }
+  .bat-tete strong { font-size: 1.7rem; margin-right: 8px; }
+  .bat-tete small { color: var(--muted); }
+  .bat-tete select { min-width: 0; width: auto; }
+  .bat-graphe { position: relative; margin-top: 10px; }
+  .bat-graphe svg { display: block; width: 100%; height: 190px; touch-action: pan-y; }
+  .bat-graphe text { fill: var(--muted); font-size: 11px; }
+  .bat-grille { stroke: var(--border); stroke-width: 1; }
+  .bat-seuil { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 4; }
+  .bat-charge { fill: var(--accent); opacity: 0.16; }
+  .bat-ligne { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .bat-point { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
+  .bat-bulle {
+    position: absolute; top: 0; padding: 5px 9px; border-radius: 8px; pointer-events: none;
+    background: var(--card); border: 1px solid var(--border); font-size: 0.82rem; white-space: nowrap;
+  }
+  .bat-bulle[hidden] { display: none; }
+  .bat-legende { margin: 6px 0 0; color: var(--muted); font-size: 0.82rem; }
+  .bat-legende i {
+    display: inline-block; width: 14px; height: 10px; margin-right: 6px; border-radius: 2px;
+    background: var(--accent); opacity: 0.3;
+  }
   footer { text-align: center; margin-top: 28px; font-size: 0.85rem; }
   footer a { color: var(--muted); }
   /* Grand écran : cartes côte à côte (2 ou 3 colonnes selon la largeur). */
@@ -761,6 +797,22 @@ const PAGE = `<!doctype html>
         <p class="status" id="rg-status" role="status">Lecture de l'état…</p>
       </form>
     </section>
+
+    <!--carte:batterie-->
+    <section class="card" data-carte="batterie">
+      <h2>Batterie du téléphone</h2>
+      <div class="bat-tete">
+        <div><strong id="bat-niveau"></strong><small id="bat-detail"></small></div>
+        <select id="bat-periode" aria-label="Période">
+          <option value="24">24 h</option>
+          <option value="48" selected>48 h</option>
+          <option value="168">7 jours</option>
+        </select>
+      </div>
+      <div class="bat-graphe" id="bat-graphe"></div>
+      <p class="bat-legende" id="bat-legende" hidden><i></i>En charge</p>
+      <p class="status" id="bat-status" role="status">Lecture de l'historique…</p>
+    </section>
 <!--fin-cartes-->
   </div>
 
@@ -780,7 +832,7 @@ const PAGE = `<!doctype html>
   const COLONNES = [
     ['controle_stocks', 'anticipation', 'manquants'],
     ['generer_ventes', 'calculer_stocks_insuffisants', 'relais_github'],
-    ['deplacer_commandes', 'visuels_manquants'],
+    ['deplacer_commandes', 'visuels_manquants', 'batterie'],
   ];
   const conteneur = document.querySelector('.cards');
   const cartes = [...conteneur.querySelectorAll('.card')];
@@ -1077,6 +1129,137 @@ document.querySelectorAll('form[data-workflow]').forEach((form) => {
     }
   });
 })();
+
+// Carte « Batterie du téléphone » : courbe du niveau, périodes de charge en fond.
+(() => {
+  const zone = document.getElementById('bat-graphe');
+  if (!zone) return;
+  const periode = document.getElementById('bat-periode');
+  const statut = document.getElementById('bat-status');
+  const HEURE = 3600000;
+  const TROU = 40 * 60000; // relevés toutes les 15 min : au-delà, la courbe s'interrompt
+  const SEUIL = 40;        // NIVEAU_FAIBLE de alerte_batterie.py
+  let releves = [];
+
+  const format = (options) => {
+    const f = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', ...options });
+    return (t) => f.format(new Date(t));
+  };
+  const heure = format({ hour: '2-digit', minute: '2-digit' });
+  const jour = format({ weekday: 'short', day: 'numeric' });
+  const heureSeule = format({ hour: 'numeric', hourCycle: 'h23' });
+  const decrire = (r) => r[1] + ' %, ' + (r[2] ? 'en charge' : 'débranché') + ', '
+    + r[3].toFixed(1).replace('.', ',') + ' °C';
+
+  function svg(nom, attributs, parent, texte) {
+    const e = document.createElementNS('http://www.w3.org/2000/svg', nom);
+    for (const [cle, v] of Object.entries(attributs)) e.setAttribute(cle, v);
+    if (texte !== undefined) e.textContent = texte;
+    parent.append(e);
+    return e;
+  }
+
+  function dessiner() {
+    zone.replaceChildren();
+    const heures = Number(periode.value);
+    const fin = Date.now();
+    const debut = fin - heures * HEURE;
+    const vus = releves.filter((r) => r[0] >= debut);
+    document.getElementById('bat-legende').hidden = !vus.length;
+    statut.textContent = vus.length ? '' : 'Aucun relevé sur cette période.';
+    if (!vus.length) return;
+
+    const L = zone.clientWidth, H = 190, G = 38, D = 10, T = 8, B = 24;
+    const x = (t) => G + (t - debut) / (fin - debut) * (L - G - D);
+    const y = (n) => T + (100 - n) / 100 * (H - T - B);
+    const s = svg('svg', { viewBox: '0 0 ' + L + ' ' + H, role: 'img',
+      'aria-label': 'Niveau de batterie sur ' + periode.selectedOptions[0].text + ' : de '
+        + Math.min(...vus.map((r) => r[1])) + ' à ' + Math.max(...vus.map((r) => r[1])) + ' %' }, zone);
+
+    vus.forEach((r, i) => {
+      const suivant = vus[i + 1];
+      if (!r[2] || !suivant || suivant[0] - r[0] > TROU) return;
+      svg('rect', { class: 'bat-charge', x: x(r[0]), y: T, width: x(suivant[0]) - x(r[0]), height: H - T - B }, s);
+    });
+    for (const n of [0, 50, 100]) {
+      svg('line', { class: 'bat-grille', x1: G, x2: L - D, y1: y(n), y2: y(n) }, s);
+      svg('text', { x: G - 6, y: y(n) + 4, 'text-anchor': 'end' }, s, n + ' %');
+    }
+    svg('line', { class: 'bat-seuil', x1: G, x2: L - D, y1: y(SEUIL), y2: y(SEUIL) }, s);
+    svg('text', { x: G + 4, y: y(SEUIL) + 13 }, s, 'Alerte ' + SEUIL + ' %');
+
+    const pas = heures === 24 ? 6 : heures === 48 ? 12 : 24;
+    for (let t = Math.ceil(debut / HEURE) * HEURE; t <= fin; t += HEURE) {
+      const h = parseInt(heureSeule(t), 10);
+      if (h % pas || x(t) < G + 16 || x(t) > L - D - 16) continue;
+      svg('line', { class: 'bat-grille', x1: x(t), x2: x(t), y1: H - B, y2: H - B + 4 }, s);
+      svg('text', { x: x(t), y: H - 6, 'text-anchor': 'middle' }, s, h ? h + ' h' : jour(t));
+    }
+
+    let trace = '';
+    vus.forEach((r, i) => {
+      const suite = i && r[0] - vus[i - 1][0] <= TROU;
+      trace += (suite ? 'L' : 'M') + x(r[0]).toFixed(1) + ' ' + y(r[1]).toFixed(1);
+      if (!suite) trace += 'h0';
+    });
+    svg('path', { class: 'bat-ligne', d: trace }, s);
+
+    const repere = svg('line', { class: 'bat-grille', y1: T, y2: H - B, visibility: 'hidden' }, s);
+    const point = svg('circle', { class: 'bat-point', r: 5, visibility: 'hidden' }, s);
+    const bulle = document.createElement('div');
+    bulle.className = 'bat-bulle';
+    bulle.hidden = true;
+    zone.append(bulle);
+    const montrer = (ev) => {
+      const px = ev.clientX - s.getBoundingClientRect().left;
+      const r = vus.reduce((a, b) => (Math.abs(x(b[0]) - px) < Math.abs(x(a[0]) - px) ? b : a));
+      repere.setAttribute('x1', x(r[0]));
+      repere.setAttribute('x2', x(r[0]));
+      point.setAttribute('cx', x(r[0]));
+      point.setAttribute('cy', y(r[1]));
+      for (const e of [repere, point]) e.setAttribute('visibility', 'visible');
+      bulle.hidden = false;
+      bulle.textContent = jour(r[0]) + ' ' + heure(r[0]) + ' : ' + decrire(r);
+      const large = bulle.offsetWidth;
+      bulle.style.left = Math.max(0, Math.min(L - large, x(r[0]) - large / 2)) + 'px';
+      bulle.style.top = y(r[1]) < 60 ? '100px' : '0';
+    };
+    s.addEventListener('pointermove', montrer);
+    s.addEventListener('pointerdown', montrer);
+    s.addEventListener('pointerleave', () => {
+      bulle.hidden = true;
+      for (const e of [repere, point]) e.setAttribute('visibility', 'hidden');
+    });
+  }
+
+  async function charger() {
+    try {
+      const data = await (await fetch('/batterie')).json();
+      if (!data.ok) throw new Error(data.message);
+      releves = data.releves;
+      const dernier = releves[releves.length - 1];
+      if (dernier) {
+        document.getElementById('bat-niveau').textContent = dernier[1] + ' %';
+        document.getElementById('bat-detail').textContent = decrire(dernier).split(', ').slice(1).join(', ')
+          + ' (' + jour(dernier[0]) + ' à ' + heure(dernier[0]) + ')';
+      }
+      statut.className = 'status';
+      dessiner();
+    } catch (err) {
+      statut.className = 'status ko';
+      statut.textContent = err.message || 'Impossible de contacter le serveur. Réessaie.';
+    }
+  }
+
+  periode.addEventListener('change', dessiner);
+  let largeur = 0;
+  new ResizeObserver(() => {
+    if (zone.clientWidth === largeur) return;
+    largeur = zone.clientWidth;
+    if (releves.length) dessiner();
+  }).observe(zone);
+  charger();
+})();
 </script>
 </body>
 </html>`;
@@ -1295,6 +1478,10 @@ export default {
 
     if (url.pathname === '/relais-github' && !hiddenWorkflows(env).has('relais_github')) {
       return routeRelais(request, env);
+    }
+
+    if (url.pathname === '/batterie' && !hiddenWorkflows(env).has('batterie')) {
+      return routeBatterie(request, env);
     }
 
     if (url.pathname !== '/') {

@@ -10,7 +10,7 @@ enabled = true
 
 [vars]
 # Cartes / workflows retirés de cette page (clés de WORKFLOWS, séparées par des virgules).
-MASQUER = "generer_ventes,visuels_manquants,relais_github"
+MASQUER = "generer_ventes,visuels_manquants,relais_github,batterie"
 # Pas de lien "Voir tous les runs sur GitHub Actions" en bas de page.
 SANS_LIEN_RUNS = "1"
 

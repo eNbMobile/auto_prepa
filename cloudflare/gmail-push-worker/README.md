@@ -67,7 +67,8 @@ Si le secret `TELEPHONE_VPC_ID` est défini (binding Workers VPC vers le
 tunnel privé du téléphone, voir `telephone/README.md`), le worker confie
 chaque run au téléphone avant GitHub :
 
-- le téléphone envoie `POST /battement?token=…` chaque minute ;
+- le téléphone envoie `POST /battement?token=…` chaque minute, avec ses nouveaux
+  relevés de batterie (gardés 7 jours, affichés par la page `wf`) ;
 - un run lui est envoyé en `POST http://127.0.0.1:8787/lancer` par le binding
   (en-tête `Authorization: Bearer <TELEPHONE_TOKEN>`, corps = paramètres du
   workflow_dispatch) ; il répond 2xx aussitôt, traite en tâche de fond et
