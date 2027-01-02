@@ -4,8 +4,9 @@ Verification des avoirs, appelee par auto_prepa a chaque commande preparee
 (verifier_avoir_commande) : verifie si le client a un avoir jaune (du, pas
 encore deduit) dans le classeur Google Sheets "Avoir/Demarque" — un avoir
 etant valable 3 mois a compter de sa DATE DEBUT, les onglets du mois courant
-et des 3 mois precedents sont regardes (cf. _onglets_a_verifier). Envoie un
-mail par avoir trouve.
+et des 3 mois precedents sont regardes (cf. _onglets_a_verifier), ainsi que
+l'onglet du reliquat de l'annee precedente (ex. "2026" dans le classeur 2027).
+Envoie un mail par avoir trouve.
 """
 import base64
 import io
@@ -23,8 +24,8 @@ _TZ = ZoneInfo("Europe/Paris")
 MOIS_FR = ["JANVIER", "FEVRIER", "MARS", "AVRIL", "MAI", "JUIN", "JUILLET",
            "AOUT", "SEPTEMBRE", "OCTOBRE", "NOVEMBRE", "DECEMBRE"]
 
-# L'ID du classeur "AVOIR DEMARQUE DRIVE 2026" est lu dans config.json (cle
-# "avoir_spreadsheet_id", a mettre a jour les annees suivantes).
+# L'ID du classeur "AVOIR DRIVE <annee>" est lu dans config.json (cle
+# "avoir_spreadsheet_id", a mettre a jour chaque annee).
 
 
 def _normaliser(texte):
@@ -125,19 +126,17 @@ def _formatter_date(valeur):
 
 
 def _onglets_a_verifier(date_ref, nb_mois=4):
-    """Noms d'onglets (normalises) des nb_mois derniers mois, mois courant
-    inclus. Un avoir est valable 3 mois a compter de sa DATE DEBUT ; un avoir
-    saisi en toute fin de mois (ex. 31 mai) reste donc valide jusqu'a fin du
-    4e mois (31 aout) — d'ou nb_mois=4 pour ne rater aucun onglet contenant
-    encore des avoirs valides. Le filtre precis reste _date_fin_valide()."""
-    onglets = []
-    y, m = date_ref.year, date_ref.month
-    for i in range(nb_mois):
-        mm = m - i
-        while mm <= 0:
-            mm += 12
-        onglets.append(MOIS_FR[mm - 1])
-    return onglets
+    """Noms d'onglets (normalises) des nb_mois derniers mois de l'annee de
+    date_ref, mois courant inclus, puis l'onglet du reliquat de l'annee
+    precedente (ex. "2026") : il y a un classeur par annee, et les avoirs
+    encore dus en fin d'annee y sont reportes dans cet onglet. Un avoir est
+    valable 3 mois a compter de sa DATE DEBUT ; un avoir saisi en toute fin de
+    mois (ex. 31 mai) reste donc valide jusqu'a fin du 4e mois (31 aout) —
+    d'ou nb_mois=4 pour ne rater aucun onglet contenant encore des avoirs
+    valides. Le filtre precis reste _date_fin_valide()."""
+    premier = max(1, date_ref.month - nb_mois + 1)
+    onglets = [MOIS_FR[m - 1] for m in range(date_ref.month, premier - 1, -1)]
+    return onglets + [str(date_ref.year - 1)]
 
 
 def _date_fin_valide(date_fin, aujourdhui):

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Tests de la valeur vendue au Drive (UVC × prix du stock du matin) et de son
-inscription dans CA DRIVE AAAA.xlsx (onglet RÉALISATION, K58:R113).
+inscription dans CA DRIVE AAAA.xlsx (onglet RÉALISATION, K58:R113 en 2026).
 
 Lancement : python3 -m unittest discover -s tests
 """
@@ -22,23 +22,24 @@ def _ligne(n, cellules):
     return f'<row r="{n}">' + "".join(cellules) + "</row>"
 
 
-def _onglet_modele():
-    """Onglet minimal : tableau CA MAGASIN en A58:H113, comme le classeur réel."""
+def _onglet_modele(titre=58, total=113):
+    """Onglet minimal : tableau CA MAGASIN en A58:H113 (2026) ou A57:H111 (2027)."""
     lignes = [_ligne(1, ['<c r="A1" s="4" t="s"><v>0</v></c>'])]
-    lignes.append(_ligne(58, ['<c r="A58" s="4" t="s"><v>1</v></c>', '<c r="B58" s="6"/>']))
-    lignes.append(_ligne(59, ['<c r="A59" s="18"/>', '<c r="B59" s="19" t="s"><v>2</v></c>',
-                              '<c r="H59" s="23" t="s"><v>3</v></c>']))
-    for n in range(60, 113):
+    lignes.append(_ligne(titre, [f'<c r="A{titre}" s="4" t="s"><v>1</v></c>', f'<c r="B{titre}" s="6"/>']))
+    j = titre + 1
+    lignes.append(_ligne(j, [f'<c r="A{j}" s="18"/>', f'<c r="B{j}" s="19" t="s"><v>2</v></c>',
+                             f'<c r="H{j}" s="23" t="s"><v>3</v></c>']))
+    for n in range(titre + 2, total):
         lignes.append(_ligne(n, [f'<c r="A{n}" s="32" t="s"><v>4</v></c>',
                                  f'<c r="B{n}" s="44"><v>1000</v></c>']
                              + [f'<c r="{c}{n}" s="44"/>' for c in "CDEFG"]))
-    lignes.append(_ligne(113, ['<c r="A113" s="157" t="s"><v>3</v></c>']))
+    lignes.append(_ligne(total, [f'<c r="A{total}" s="157" t="s"><v>3</v></c>']))
     return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             f'<worksheet xmlns="{vvd._NS}"><sheetData>' + "".join(lignes) +
-            '</sheetData><mergeCells count="1"><mergeCell ref="A58:H58"/></mergeCells></worksheet>')
+            f'</sheetData><mergeCells count="1"><mergeCell ref="A{titre}:H{titre}"/></mergeCells></worksheet>')
 
 
-def _classeur():
+def _classeur(titre=58, total=113):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("xl/workbook.xml",
@@ -50,7 +51,10 @@ def _classeur():
                    '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/>'
                    '<Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>')
         z.writestr("xl/worksheets/sheet1.xml", "N-1 inchangé")
-        z.writestr("xl/worksheets/sheet2.xml", _onglet_modele())
+        z.writestr("xl/worksheets/sheet2.xml", _onglet_modele(titre, total))
+        z.writestr("xl/sharedStrings.xml", f'<sst xmlns="{vvd._NS}">' + "".join(
+            f"<si><t>{t}</t></si>" for t in ("CA DRIVE", "CA MAGASIN", "Lundi", "Total", "S n"))
+            + "</sst>")
     return buf.getvalue()
 
 
@@ -91,7 +95,7 @@ class TestInscription(unittest.TestCase):
         xml, autre = _onglet(vvd.modifier_classeur(_classeur(), date(2026, 11, 7), 1931.02))
         self.assertIn('<c r="Q104" s="44"><v>1931.02</v></c>', xml)
         self.assertIn('<f>SUM(L104:Q104)</f><v>1931.02</v>', xml)
-        self.assertIn('<f>SUM(Q60:Q111)</f><v>1931.02</v>', xml)
+        self.assertIn('<f>SUM(Q60:Q112)</f><v>1931.02</v>', xml)
         self.assertIn('<t>VALEUR VENDUE DRIVE</t>', xml)
         self.assertIn('<mergeCell ref="K58:R58"/>', xml)
         self.assertIn('<mergeCells count="2">', xml)
@@ -121,7 +125,7 @@ class TestInscription(unittest.TestCase):
         self.assertIn('<c r="Z104" s="44"><v>1500.5</v></c>', xml)
         self.assertIn('<c r="Y104" s="44"><v>10</v></c>', xml)
         self.assertIn('<f>SUM(U104:Z104)</f><v>1510.5</v>', xml)
-        self.assertIn('<f>SUM(Z60:Z111)</f><v>1500.5</v>', xml)
+        self.assertIn('<f>SUM(Z60:Z112)</f><v>1500.5</v>', xml)
         self.assertIn('<t>VALEUR VENDUE DRIVE CLASSEURS CDE</t>', xml)
         self.assertIn('<mergeCell ref="T58:AA58"/>', xml)
         self.assertIn('<c r="T104" s="32" t="s"><v>4</v></c>', xml)
@@ -134,6 +138,20 @@ class TestInscription(unittest.TestCase):
     def test_semaine_1(self):
         xml, _ = _onglet(vvd.modifier_classeur(_classeur(), date(2026, 1, 2), 50))
         self.assertIn('<c r="P60" s="44"><v>50</v></c>', xml)
+
+    def test_classeur_2027_decale_d_une_ligne(self):
+        # 2027 : titre en ligne 57, 52 semaines, total en ligne 111.
+        # Lundi 04/01/2027 = S 1 (ligne 59), colonne L
+        xml, _ = _onglet(vvd.modifier_classeur(_classeur(57, 111), date(2027, 1, 4), 50))
+        self.assertIn('<c r="L59" s="44"><v>50</v></c>', xml)
+        self.assertIn('<f>SUM(L59:L110)</f><v>50</v>', xml)
+        self.assertIn('<mergeCell ref="K57:R57"/>', xml)
+        self.assertNotIn('r="K112"', xml)
+
+    def test_semaine_absente_du_classeur(self):
+        # Samedi 02/01/2027 = S 53 de 2026 : pas de ligne S 53 dans le classeur 2027
+        with self.assertRaises(ValueError):
+            vvd.modifier_classeur(_classeur(57, 111), date(2027, 1, 2), 50)
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ name: Routine du soir
 # 2. Adresses inconnues : PDF des produits restés sans adresse dans le
 #    chemin de préparation au cours de la journée, envoyé par email.
 # 3. Vérif LAD : vérifie, dans les deux sens, la cohérence entre les
-#    commandes en LIVRAISON du jour (LIVRAISON DRIVE 2026) et l'onglet
+#    commandes en LIVRAISON du jour (LIVRAISON DRIVE) et l'onglet
 #    "Terminées" du back-office Shopopop.
 # 4. Générer Ventes : calcule et archive les ventes du jour depuis les
 #    BonDeCommande PDF (une fois les commandes non récupérées déplacées),

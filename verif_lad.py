@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Workflow "Vérif LAD" : chaque soir, pour chaque commande du jour en
-LIVRAISON (onglet du mois de LIVRAISON DRIVE 2026, colonne Date =
+LIVRAISON (onglet du mois de LIVRAISON DRIVE, colonne Date =
 aujourd'hui), vérifie côté back-office Shopopop (nom/prénom du
 destinataire) qu'elle est bien passée dans l'onglet "Terminées" —
 vérification positive, pas une simple déduction par l'absence de
@@ -10,7 +10,7 @@ livrée quitte elle aussi "Programmées", sans pour autant être "Terminée".
 
 Vérifie aussi dans l'autre sens : que chaque commande présente dans
 l'onglet "Terminées" de Shopopop pour aujourd'hui figure bien dans notre
-fichier LIVRAISON DRIVE 2026 (sinon une livraison faite par erreur, ou une
+fichier LIVRAISON DRIVE (sinon une livraison faite par erreur, ou une
 commande absente de notre suivi, passerait inaperçue).
 
 Une commande est signalée en anomalie si :
@@ -106,7 +106,7 @@ def main():
     print(f"Vérification livraison Shopopop du {aujourdhui.strftime('%d/%m/%Y')} …")
 
     commandes = ld.lire_commandes_jour(sheets_svc, spreadsheet_id, aujourdhui)
-    print(f"{len(commandes)} commande(s) LIVRAISON du jour dans LIVRAISON DRIVE 2026.")
+    print(f"{len(commandes)} commande(s) LIVRAISON du jour dans LIVRAISON DRIVE.")
 
     anomalies = []
     for ligne, nom_complet, km in commandes:
@@ -128,7 +128,7 @@ def main():
           f"(sens fichier → Shopopop).")
 
     # Vérification inverse : toute commande 'Terminée' côté Shopopop doit
-    # être présente dans notre fichier LIVRAISON DRIVE 2026.
+    # être présente dans notre fichier LIVRAISON DRIVE.
     noms_connus = [nom_complet for _, nom_complet, _ in commandes]
     absents = shopopop.noms_absents_de(shopopop_token, shopopop_drive_id, aujourdhui, noms_connus)
     if absents is None:
@@ -141,7 +141,7 @@ def main():
               f"de notre fichier.")
         for nom in absents:
             anomalies.append((nom, "présente dans 'Terminées' côté Shopopop, absente "
-                                    "de LIVRAISON DRIVE 2026"))
+                                    "de LIVRAISON DRIVE"))
 
     print(f"\n{len(anomalies)} anomalie(s) au total.")
 
