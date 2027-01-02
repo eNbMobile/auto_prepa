@@ -304,7 +304,7 @@ def _livraison_passee(date_cde, aujourdhui=None):
 
 def _traiter_annulation_livraison(drive_svc, sheets_svc, numero):
     """Si la commande annulee ou remplacee etait une LIVRAISON, supprime sa
-    ligne dans LIVRAISON DRIVE 2026. Nom/prenom/date sont extraits de
+    ligne dans LIVRAISON DRIVE. Nom/prenom/date sont extraits de
     l'archive BDC Drive, seule source encore disponible a ce stade (le mail
     d'annulation/remplacement ne contient que le numero de commande).
     Retourne (nom, prenom, date_cde) si une ligne a effectivement ete
@@ -326,7 +326,7 @@ def _traiter_annulation_livraison(drive_svc, sheets_svc, numero):
             # le 22/09) a utilise "modifier ma commande" pour en passer une
             # nouvelle (55792220) : sa ligne de septembre avait ete supprimee.
             print(f"    Cde {numero} livree le {date_cde} (date passee) : "
-                  f"ligne LIVRAISON DRIVE 2026 conservee.")
+                  f"ligne LIVRAISON DRIVE conservee.")
             return None
         if livraison_drive.annuler_commande_livraison(
                 sheets_svc, LIVRAISON_SPREADSHEET_ID, nom, prenom, date_cde, numero_commande=numero):
@@ -2370,7 +2370,7 @@ def _envoyer_email_km_manquant(gmail_svc, numero, nom, prenom, date_cde_str):
     """Alerte par email quand la distance (colonne km) n'a definitivement pas
     pu etre recuperee sur Shopopop pour une commande LIVRAISON (identifiants/
     site Shopopop indisponibles, ou destinataire introuvable dans les
-    livraisons programmees) — a completer a la main dans LIVRAISON DRIVE 2026.
+    livraisons programmees) — a completer a la main dans LIVRAISON DRIVE.
 
     Appelee uniquement par livraison_drive.signaler_km_manquants, quand la
     distance manque encore quelques minutes apres l'inscription de la
@@ -2389,7 +2389,7 @@ def _envoyer_email_km_manquant(gmail_svc, numero, nom, prenom, date_cde_str):
         f"Bonjour,\n\n"
         f"Le nombre de km n'a pas pu etre recupere sur Shopopop pour la commande "
         f"{libelle_cde} ({nom} {prenom}, livraison du {date_cde_str}).\n\n"
-        f"Merci de completer la colonne km a la main dans LIVRAISON DRIVE 2026 : "
+        f"Merci de completer la colonne km a la main dans LIVRAISON DRIVE : "
         f"la cellule concernee y est surlignee en orange (surlignage a effacer "
         f"une fois la distance saisie).\n"
     )
@@ -2421,7 +2421,7 @@ def _envoyer_email_km_recupere(gmail_svc, numero, nom, prenom, km):
         f"Finalement, le nombre de km a bien ete recupere sur Shopopop pour la "
         f"commande {libelle_cde} ({nom} {prenom}) : {km} km.\n\n"
         f"Rien a saisir a la main, l'alerte precedente est sans objet : la "
-        f"colonne km de LIVRAISON DRIVE 2026 est renseignee et le surlignage "
+        f"colonne km de LIVRAISON DRIVE est renseignee et le surlignage "
         f"orange a ete retire.\n"
     )
     try:

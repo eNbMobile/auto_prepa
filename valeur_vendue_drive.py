@@ -7,16 +7,18 @@ stock_JJ_MM_AAAA_matin.xlsx).
 
 Le résultat est inscrit dans le classeur Drive « CA DRIVE AAAA.xlsx »,
 onglet « RÉALISATION », dans un tableau « VALEUR VENDUE DRIVE » placé sous
-le tableau « NB COMMANDES DRIVE » (K58:R113, même disposition que le tableau
-« CA MAGASIN » en A58:H113 : une ligne par semaine « S n », une colonne par
-jour du lundi au samedi, totaux par semaine et par jour).
+le tableau « NB COMMANDES DRIVE » (colonnes K à R, mêmes lignes que le tableau
+« CA MAGASIN » en A..H : une ligne par semaine « S n », une colonne par jour
+du lundi au samedi, totaux par semaine et par jour). Ces lignes changent
+d'une année à l'autre (58 à 113 en 2026, qui a une S 53 ; 57 à 111 en 2027) :
+elles sont repérées dans le classeur (cf. _disposition).
 
 Le classeur est un .xlsx (pas un Google Sheets natif) : il est téléchargé,
 seul le XML de l'onglet RÉALISATION est modifié (les autres parties du
 fichier sont recopiées octet pour octet, pour ne rien perdre de la mise en
 forme, des commentaires…), puis réimporté sous le même identifiant Drive.
 
-Un second tableau, « VALEUR VENDUE DRIVE CLASSEURS CDE » (T58:AA113, même
+Un second tableau, « VALEUR VENDUE DRIVE CLASSEURS CDE » (T à AA, même
 disposition), reçoit la même valeur restreinte aux produits rangés, dans le
 stock du jour, dans les classeurs DRIVE EPICERIE, DRIVE DPH, DRIVE LIQUIDES,
 DRIVE ANIMAUX, DRIVE PALETTE COMPLETE, un classeur « DRIVE CARTE U <mois> »
@@ -45,16 +47,11 @@ TITRE_TABLEAU_CLASSEURS = "VALEUR VENDUE DRIVE CLASSEURS CDE"
 CLASSEURS_CDE = cs.CLASSEURS_CDE
 est_classeur_cde = cs.est_classeur_cde
 
-# Tableau modèle (CA MAGASIN, A..H) et tableau cible (K..R), lignes 58 à 113.
+# Tableau modèle (CA MAGASIN, A..H) et tableaux cibles, sur les mêmes lignes.
+TITRE_MODELE = "CA MAGASIN"
 COLS_MODELE = ["A", "B", "C", "D", "E", "F", "G", "H"]
 COLS_CIBLE  = ["K", "L", "M", "N", "O", "P", "Q", "R"]
 COLS_CIBLE_CLASSEURS = ["T", "U", "V", "W", "X", "Y", "Z", "AA"]
-LIGNE_TITRE    = 58
-LIGNE_JOURS    = 59
-LIGNE_S1       = 60          # « S 1 » ; « S n » en ligne 59 + n
-LIGNE_DERNIERE_SEMAINE = 112  # « S 53 »
-LIGNE_TOTAL    = 113
-LIGNE_FIN_SOMME_TOTAL = 111   # comme le modèle : SUM(B60:B111)
 
 _NS  = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 _RNS = "http://schemas.openxmlformats.org/package/2006/relationships"
@@ -169,17 +166,49 @@ def _col_idx(col):
     return cs._col_index(col)
 
 
-def inscrire_valeur(xml_onglet, semaine, jour_idx, valeur,
+def _textes_partages(zf):
+    """Liste des textes de xl/sharedStrings.xml."""
+    if "xl/sharedStrings.xml" not in zf.namelist():
+        return []
+    racine = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+    return ["".join(t.text or "" for t in si.iter(f"{{{_NS}}}t"))
+            for si in racine.findall(f"{{{_NS}}}si")]
+
+
+def _disposition(xml_onglet, textes):
+    """(ligne du titre, ligne « Total ») du tableau CA MAGASIN, d'après les
+    libellés de la colonne A. La ligne des jours suit le titre, puis « S 1 »."""
+    titre = None
+    for m in re.finditer(r'<row r="(\d+)"[^>]*>(.*?)</row>', xml_onglet, re.S):
+        attrs, contenu = _cellules(m.group(2)).get("A", ("", None))
+        v = re.search(r"<v>(\d+)</v>", contenu or "")
+        if 't="s"' not in (attrs or "") or not v or int(v.group(1)) >= len(textes):
+            continue
+        texte = textes[int(v.group(1))].strip().upper()
+        if titre is None:
+            if texte == TITRE_MODELE:
+                titre = int(m.group(1))
+        elif texte == "TOTAL":
+            return titre, int(m.group(1))
+    raise ValueError(f"Tableau « {TITRE_MODELE} » introuvable dans l'onglet {ONGLET}.")
+
+
+def inscrire_valeur(xml_onglet, disposition, semaine, jour_idx, valeur,
                     cols_cible=COLS_CIBLE, titre=TITRE_TABLEAU):
-    """Construit/met à jour le tableau `cols_cible` (K58:R113 par défaut) dans
-    le XML de l'onglet et y inscrit `valeur` pour la semaine ISO `semaine`
-    (1..53) et le jour `jour_idx` (0 = lundi … 5 = samedi). Les valeurs déjà
-    présentes dans le tableau sont conservées. Retourne le nouveau XML."""
-    if not 1 <= semaine <= 53 or not 0 <= jour_idx <= 5:
+    """Construit/met à jour le tableau `cols_cible` dans le XML de l'onglet, sur
+    les lignes `disposition` (cf. _disposition), et y inscrit `valeur` pour la
+    semaine ISO `semaine` et le jour `jour_idx` (0 = lundi … 5 = samedi). Les
+    valeurs déjà présentes dans le tableau sont conservées. Retourne le
+    nouveau XML."""
+    ligne_titre, ligne_total = disposition
+    ligne_jours = ligne_titre + 1
+    ligne_s1 = ligne_titre + 2
+    derniere_semaine = ligne_total - 1
+    if not 1 <= semaine <= ligne_total - ligne_s1 or not 0 <= jour_idx <= 5:
         raise ValueError(f"Semaine {semaine} / jour {jour_idx} hors tableau.")
 
     lignes = {}
-    for n in range(LIGNE_TITRE, LIGNE_TOTAL + 1):
+    for n in range(ligne_titre, ligne_total + 1):
         m = re.search(r'<row r="%d"([^>]*)>(.*?)</row>' % n, xml_onglet, re.S)
         if not m:
             raise ValueError(f"Ligne {n} absente de l'onglet {ONGLET}.")
@@ -187,24 +216,24 @@ def inscrire_valeur(xml_onglet, semaine, jour_idx, valeur,
 
     # Valeurs déjà saisies (L..Q, lignes des semaines)
     valeurs = {}
-    for n in range(LIGNE_S1, LIGNE_DERNIERE_SEMAINE + 1):
+    for n in range(ligne_s1, derniere_semaine + 1):
         cells = _cellules(lignes[n].group(2))
         for j, col in enumerate(cols_cible[1:7]):
             if col in cells:
                 v = _nombre(cells[col][1])
                 if v is not None:
                     valeurs[(n, j)] = v
-    valeurs[(LIGNE_S1 + semaine - 1, jour_idx)] = round(valeur, 2)
+    valeurs[(ligne_s1 + semaine - 1, jour_idx)] = round(valeur, 2)
 
     def somme_ligne(n):
         return sum(valeurs.get((n, j), 0.0) for j in range(6))
 
     def somme_jour(j):
-        return sum(valeurs.get((n, j), 0.0) for n in range(LIGNE_S1, LIGNE_FIN_SOMME_TOTAL + 1))
+        return sum(valeurs.get((n, j), 0.0) for n in range(ligne_s1, derniere_semaine + 1))
 
     morceaux = []
     pos = 0
-    for n in range(LIGNE_TITRE, LIGNE_TOTAL + 1):
+    for n in range(ligne_titre, ligne_total + 1):
         m = lignes[n]
         cells = _cellules(m.group(2))
         modele = {c: cells.get(c, ("", None)) for c in COLS_MODELE}
@@ -213,12 +242,12 @@ def inscrire_valeur(xml_onglet, semaine, jour_idx, valeur,
             attrs, contenu = modele[cm]
             s = _style(attrs)
             ref = f"{cc}{n}"
-            if n == LIGNE_TITRE:
+            if n == ligne_titre:
                 if k == 0:
                     nouvelles[cc] = (f'<c r="{ref}"{s} t="inlineStr"><is><t>{titre}</t></is></c>')
                 else:
                     nouvelles[cc] = f'<c r="{ref}"{s}/>'
-            elif n == LIGNE_JOURS or (k == 0):
+            elif n == ligne_jours or (k == 0):
                 # En-têtes des jours / libellés « S n » / « Total » : recopie du modèle
                 t = re.search(r'\st="[^"]*"', attrs or "")
                 t = t.group(0) if t else ""
@@ -226,13 +255,13 @@ def inscrire_valeur(xml_onglet, semaine, jour_idx, valeur,
                     nouvelles[cc] = f'<c r="{ref}"{s}/>'
                 else:
                     nouvelles[cc] = f'<c r="{ref}"{s}{t}>{contenu}</c>'
-            elif n == LIGNE_TOTAL:
+            elif n == ligne_total:
                 if k == 7:
                     tot = sum(somme_jour(j) for j in range(6))
                     f = f"SUM({cols_cible[1]}{n}:{cols_cible[6]}{n})"
                 else:
                     tot = somme_jour(k - 1)
-                    f = f"SUM({cc}{LIGNE_S1}:{cc}{LIGNE_FIN_SOMME_TOTAL})"
+                    f = f"SUM({cc}{ligne_s1}:{cc}{derniere_semaine})"
                 nouvelles[cc] = f'<c r="{ref}"{s}><f>{f}</f><v>{_fmt(tot)}</v></c>'
             elif k == 7:
                 f = f"SUM({cols_cible[1]}{n}:{cols_cible[6]}{n})"
@@ -254,8 +283,8 @@ def inscrire_valeur(xml_onglet, semaine, jour_idx, valeur,
     morceaux.append(xml_onglet[pos:])
     xml = "".join(morceaux)
 
-    # Fusion du titre K58:R58
-    fusion = f"{cols_cible[0]}{LIGNE_TITRE}:{cols_cible[-1]}{LIGNE_TITRE}"
+    # Fusion du titre (ex. K58:R58)
+    fusion = f"{cols_cible[0]}{ligne_titre}:{cols_cible[-1]}{ligne_titre}"
     if f'<mergeCell ref="{fusion}"/>' not in xml:
         if "<mergeCells" in xml:
             xml = re.sub(r'<mergeCells count="(\d+)">',
@@ -275,10 +304,11 @@ def modifier_classeur(contenu_xlsx, jour, valeur=None, valeurs_classeurs=None):
     with zipfile.ZipFile(io.BytesIO(contenu_xlsx)) as zin:
         chemin = _chemin_onglet(zin, ONGLET)
         xml = zin.read(chemin).decode("utf-8")
+        disposition = _disposition(xml, _textes_partages(zin))
         for j, v in sorted(valeurs.items()):
-            xml = inscrire_valeur(xml, j.isocalendar()[1], j.weekday(), v)
+            xml = inscrire_valeur(xml, disposition, j.isocalendar()[1], j.weekday(), v)
         for j, v in sorted((valeurs_classeurs or {}).items()):
-            xml = inscrire_valeur(xml, j.isocalendar()[1], j.weekday(), v,
+            xml = inscrire_valeur(xml, disposition, j.isocalendar()[1], j.weekday(), v,
                                   COLS_CIBLE_CLASSEURS, TITRE_TABLEAU_CLASSEURS)
         sortie = io.BytesIO()
         with zipfile.ZipFile(sortie, "w") as zout:

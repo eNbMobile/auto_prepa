@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Tests de LIVRAISON DRIVE 2026 autour du 02/10/2026 :
+Tests de LIVRAISON DRIVE autour du 02/10/2026 :
 - l'onglet du mois manquant (OCTOBRE) est cree, copie du mois precedent ;
 - une commande EN ATTENTE qui n'a pas pu etre promue n'est pas effacee ;
 - l'annulation d'une commande modifiee ne supprime pas la ligne de sa

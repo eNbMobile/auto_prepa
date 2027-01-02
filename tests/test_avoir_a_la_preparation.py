@@ -130,5 +130,16 @@ class TestVerifierAvoirCommande(unittest.TestCase):
         self.assertEqual(self.lectures, 0)
 
 
+class TestOngletsAVerifier(unittest.TestCase):
+    def test_debut_d_annee_lit_le_reliquat(self):
+        self.assertEqual(va._onglets_a_verifier(date(2027, 1, 2)), ["JANVIER", "2026"])
+        self.assertEqual(va._onglets_a_verifier(date(2027, 3, 31)),
+                         ["MARS", "FEVRIER", "JANVIER", "2026"])
+
+    def test_milieu_d_annee(self):
+        self.assertEqual(va._onglets_a_verifier(date(2027, 8, 31)),
+                         ["AOUT", "JUILLET", "JUIN", "MAI", "2026"])
+
+
 if __name__ == "__main__":
     unittest.main()

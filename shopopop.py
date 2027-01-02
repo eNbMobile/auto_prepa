@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Récupération de la distance magasin -> client (colonne "km" de LIVRAISON
-DRIVE 2026) auprès du back office pro Shopopop (app.shopopop.com).
+DRIVE) auprès du back office pro Shopopop (app.shopopop.com).
 
 Reproduit en HTTP pur (urllib, pas de navigateur) le flux OAuth2
 Authorization Code + PKCE que fait le navigateur contre Keycloak
@@ -316,7 +316,7 @@ def noms_absents_de(access_token, drive_id, date_livraison, noms_connus):
     que pour la recherche normale) a aucun des noms de `noms_connus`.
     Utilise par le workflow "Vérif LAD" pour la vérification inverse :
     détecter une commande livrée côté Shopopop mais absente de LIVRAISON
-    DRIVE 2026. Retourne None si l'onglet "Terminees" est inaccessible
+    DRIVE. Retourne None si l'onglet "Terminees" est inaccessible
     (aucun statut de l'API accepte, cf. _lister_terminees)."""
     items = _lister_terminees(access_token, drive_id, date_livraison)
     if items is None:

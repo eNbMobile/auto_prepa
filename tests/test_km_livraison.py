@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Tests du cycle de vie de la colonne km de LIVRAISON DRIVE 2026 : un km absent
+Tests du cycle de vie de la colonne km de LIVRAISON DRIVE : un km absent
 au moment ou la commande est inscrite ne declenche pas d'email tout de suite
 (la commande n'est souvent pas encore synchronisee cote Shopopop, et les
 retentatives des minutes suivantes recuperent la distance). La commande est

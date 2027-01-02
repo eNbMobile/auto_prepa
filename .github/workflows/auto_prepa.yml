@@ -215,7 +215,7 @@ jobs:
                   urllib.request.Request(url, headers=headers)
               ).read()).get("files", [])
 
-          # Commande inscrite dans LIVRAISON DRIVE 2026 sans sa distance : tant
+          # Commande inscrite dans LIVRAISON DRIVE sans sa distance : tant
           # que Shopopop ne l'a pas fournie et que l'alerte n'est pas partie,
           # auto_prepa.py doit être relancé pour retenter, sans attendre qu'un
           # nouvel email arrive (le fichier est écrit par livraison_drive.py,

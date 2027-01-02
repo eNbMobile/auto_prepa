@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Tests de l'agrandissement automatique d'un onglet de LIVRAISON DRIVE 2026
+Tests de l'agrandissement automatique d'un onglet de LIVRAISON DRIVE
 plein : quand la premiere ligne libre depasse la grille de l'onglet (l'API
 Sheets refuse alors d'ecrire, "exceeds grid limits"), des lignes sont
 ajoutees avant l'ecriture, avec la mise en forme et les formules de la

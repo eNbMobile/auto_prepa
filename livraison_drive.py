@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Enregistrement des commandes en LIVRAISON dans le classeur Google Sheets
-"LIVRAISON DRIVE 2026" : un onglet par mois (N° cde, Date, Nom, Prénom,
+"LIVRAISON DRIVE" : un onglet par mois (N° cde, Date, Nom, Prénom,
 Montant, Distance, Frais — Frais est une formule du classeur, jamais écrite
 par ce script) plus un onglet "EN ATTENTE" (Nom, Prénom, Jour, N° commande,
 Montant, km) pour les commandes trop en avance pour être renseignées tout de
@@ -67,7 +67,7 @@ _TZ = ZoneInfo("Europe/Paris")
 # heure-la par auto_prepa.py, cf. promotion_en_attente_necessaire).
 HEURE_PROMOTION = 15
 
-# L'ID du classeur "LIVRAISON DRIVE 2026" est lu dans config.json (clé
+# L'ID du classeur "LIVRAISON DRIVE" est lu dans config.json (clé
 # "livraison_spreadsheet_id", à mettre à jour les années suivantes) : plus
 # aucun identifiant en dur dans ce dépôt public.
 
@@ -224,7 +224,7 @@ def _creer_onglet_en_attente(sheets_svc, spreadsheet_id):
         valueInputOption="USER_ENTERED",
         body={"values": [["Nom", "Prénom", "Jour", "N° commande", "Montant", "km"]]},
     ).execute()
-    print(f"    Onglet '{ONGLET_EN_ATTENTE}' créé dans LIVRAISON DRIVE 2026.")
+    print(f"    Onglet '{ONGLET_EN_ATTENTE}' créé dans LIVRAISON DRIVE.")
     return ONGLET_EN_ATTENTE
 
 
@@ -260,7 +260,7 @@ def _creer_onglet_mois(sheets_svc, spreadsheet_id, cible):
             valueInputOption="USER_ENTERED",
             body={"values": [["N° cde", "Date", "Nom", "Prénom", "Montant", "Distance", "Frais"]]},
         ).execute()
-        print(f"    Onglet '{mois}' cree (vierge) dans LIVRAISON DRIVE 2026.")
+        print(f"    Onglet '{mois}' cree (vierge) dans LIVRAISON DRIVE.")
         return mois
 
     rep = sheets_svc.spreadsheets().batchUpdate(
@@ -284,7 +284,7 @@ def _creer_onglet_mois(sheets_svc, spreadsheet_id, cible):
             "fields": "userEnteredFormat.backgroundColor",
         }}]},
     ).execute()
-    print(f"    Onglet '{mois}' cree dans LIVRAISON DRIVE 2026 (copie de "
+    print(f"    Onglet '{mois}' cree dans LIVRAISON DRIVE (copie de "
           f"'{source['title']}', donnees effacees).")
     return mois
 
@@ -414,7 +414,7 @@ def _inscrire_commande(sheets_svc, spreadsheet_id, cible, nom, prenom, numero_co
                            montant if montant is not None else "",
                            km if km is not None else ""]]},
     ).execute()
-    print(f"    LIVRAISON DRIVE 2026 / {onglet} L{ligne} : {numero_commande or ''} | "
+    print(f"    LIVRAISON DRIVE / {onglet} L{ligne} : {numero_commande or ''} | "
           f"{cible.strftime('%d/%m')}"
           + (f" | {km} km" if km is not None else " | km non trouve"))
     _etendre_plages(sheets_svc, spreadsheet_id, onglet, ligne)
@@ -442,7 +442,7 @@ def _inscrire_en_attente(sheets_svc, spreadsheet_id, cible, nom, prenom, numero_
                            montant if montant is not None else "",
                            km if km is not None else ""]]},
     ).execute()
-    print(f"    LIVRAISON DRIVE 2026 / {ONGLET_EN_ATTENTE} L{ligne} : "
+    print(f"    LIVRAISON DRIVE / {ONGLET_EN_ATTENTE} L{ligne} : "
           f"{cible.strftime('%d/%m')} | {numero_commande or ''}"
           + (f" | {km} km" if km is not None else " | km non trouve"))
 
@@ -466,7 +466,7 @@ def marquer_livree(sheets_svc, spreadsheet_id, aujourdhui, ligne):
     mois = MOIS_FR[aujourdhui.month - 1]
     onglet = _trouver_onglet(sheets_svc, spreadsheet_id, mois)
     if not onglet:
-        print(f"    ERREUR : onglet '{mois}' introuvable dans LIVRAISON DRIVE 2026.")
+        print(f"    ERREUR : onglet '{mois}' introuvable dans LIVRAISON DRIVE.")
         return False
     sheet_id = _sheet_id(sheets_svc, spreadsheet_id, onglet)
     if sheet_id is None:
@@ -539,7 +539,7 @@ def _chercher_et_supprimer(sheets_svc, spreadsheet_id, titre_onglet,
         ligne = 2 + i
         if not _supprimer_ligne(sheets_svc, spreadsheet_id, titre_onglet, ligne):
             return False
-        print(f"    LIVRAISON DRIVE 2026 / {titre_onglet} L{ligne} : "
+        print(f"    LIVRAISON DRIVE / {titre_onglet} L{ligne} : "
               f"commande annulee -> ligne supprimee.")
         return True
     return False
@@ -565,7 +565,7 @@ def _chercher_et_supprimer_numero(sheets_svc, spreadsheet_id, titre_onglet,
         ligne = 2 + i
         if not _supprimer_ligne(sheets_svc, spreadsheet_id, titre_onglet, ligne):
             return False
-        print(f"    LIVRAISON DRIVE 2026 / {titre_onglet} L{ligne} : "
+        print(f"    LIVRAISON DRIVE / {titre_onglet} L{ligne} : "
               f"commande {numero_cible} annulee -> ligne supprimee.")
         return True
     return False
@@ -574,8 +574,8 @@ def _chercher_et_supprimer_numero(sheets_svc, spreadsheet_id, titre_onglet,
 def annuler_commande_livraison(sheets_svc, spreadsheet_id, nom, prenom, date_cde_str, numero_commande=None):
     """A appeler pour une commande en LIVRAISON annulee ou remplacee par une
     nouvelle commande, afin que l'ancienne ligne ne reste pas (ou ne soit pas
-    dupliquee) dans LIVRAISON DRIVE 2026.
-    Localise la ligne correspondante dans LIVRAISON DRIVE 2026 — d'abord
+    dupliquee) dans LIVRAISON DRIVE.
+    Localise la ligne correspondante dans LIVRAISON DRIVE — d'abord
     l'onglet du mois de la commande, puis EN ATTENTE si absente du mois — et
     la supprime.
     Dans chaque onglet, le matching se fait en priorite sur `numero_commande`
@@ -588,7 +588,7 @@ def annuler_commande_livraison(sheets_svc, spreadsheet_id, nom, prenom, date_cde
     savoir si la commande etait bien une LIVRAISON, notamment pour la
     reinscrire sous un nouveau numero en cas de remplacement."""
     if not sheets_svc or not spreadsheet_id:
-        print("    Sheets/LIVRAISON DRIVE 2026 indisponible, annulation livraison ignoree.")
+        print("    Sheets/LIVRAISON DRIVE indisponible, annulation livraison ignoree.")
         return False
     if not (nom or prenom) or not date_cde_str:
         print("    Nom/prenom/date introuvables, annulation livraison Drive ignoree.")
@@ -630,11 +630,11 @@ def annuler_commande_livraison(sheets_svc, spreadsheet_id, nom, prenom, date_cde
                     idx_numero=3, numero_cible=numero_str):
                 return True
 
-        print(f"    Aucune ligne LIVRAISON DRIVE 2026 trouvee pour la commande {numero_commande} "
+        print(f"    Aucune ligne LIVRAISON DRIVE trouvee pour la commande {numero_commande} "
               f"({date_cde_str}), rien a supprimer.")
         return False
     except Exception as e:
-        print(f"    Annulation LIVRAISON DRIVE 2026 echouee (commande {numero_commande}) : {e}")
+        print(f"    Annulation LIVRAISON DRIVE echouee (commande {numero_commande}) : {e}")
         return False
 
 
@@ -660,7 +660,7 @@ def traiter_commande_livraison(sheets_svc, spreadsheet_id, nom, prenom, date_cde
     juste passee n'est souvent pas encore synchronisee cote Shopopop, et son
     km est recupere tout seul par les retentatives des minutes qui suivent."""
     if not sheets_svc or not spreadsheet_id:
-        print("    Sheets/LIVRAISON DRIVE 2026 indisponible, commande ignoree.")
+        print("    Sheets/LIVRAISON DRIVE indisponible, commande ignoree.")
         return False
     if not (nom or prenom) or not date_cde_str:
         print("    Nom/prenom/date introuvables dans le PDF, livraison Drive ignoree.")
@@ -700,7 +700,7 @@ def traiter_commande_livraison(sheets_svc, spreadsheet_id, nom, prenom, date_cde
                                   numero_commande, montant, km)
         return km is None
     except Exception as e:
-        print(f"    Ecriture LIVRAISON DRIVE 2026 echouee (commande {numero_commande}) : {e}")
+        print(f"    Ecriture LIVRAISON DRIVE echouee (commande {numero_commande}) : {e}")
         return False
 
 
@@ -833,7 +833,7 @@ def retenter_km_manquants(sheets_svc, spreadsheet_id, shopopop_token, shopopop_d
         sheets_svc.spreadsheets().values().update(
             spreadsheetId=spreadsheet_id, range=f"'{onglet}'!F{ligne}",
             valueInputOption="USER_ENTERED", body={"values": [[km]]}).execute()
-        print(f"    LIVRAISON DRIVE 2026 / {onglet} L{ligne} : km recupere en retentative "
+        print(f"    LIVRAISON DRIVE / {onglet} L{ligne} : km recupere en retentative "
               f"-> {km} km.")
         lignes_rattrapees.add((onglet, ligne))
         if rattrapees is not None and numero:
@@ -999,7 +999,7 @@ def _lever_signalement_km(sheets_svc, spreadsheet_id, numero, cellule, envoyer_l
         return False
     onglet, no_ligne, nom, prenom, km = cellule
     _effacer_marquage_km(sheets_svc, spreadsheet_id, onglet, no_ligne)
-    print(f"    LIVRAISON DRIVE 2026 / {onglet} L{no_ligne} : km desormais renseigne "
+    print(f"    LIVRAISON DRIVE / {onglet} L{no_ligne} : km desormais renseigne "
           f"({km}) pour la commande {numero}, surlignage retire.")
     if recupere_par_shopopop and envoyer_levee:
         envoyer_levee(numero, nom, prenom, km)
@@ -1069,7 +1069,7 @@ def signaler_km_manquants(sheets_svc, drive_svc, spreadsheet_id, envoyer_email,
             continue
         if not info.get("signale") and attente >= _DELAI_SIGNALEMENT_KM_MINUTES:
             onglet, ligne, nom, prenom, cible, _num = ligne_sans_km
-            print(f"    LIVRAISON DRIVE 2026 / {onglet} L{ligne} : km toujours absent "
+            print(f"    LIVRAISON DRIVE / {onglet} L{ligne} : km toujours absent "
                   f"{int(attente)} min apres l'inscription de la commande {numero}, "
                   f"signalement par email.")
             if envoyer_email(numero, nom, prenom, cible.strftime("%d/%m/%Y")):
@@ -1086,7 +1086,7 @@ def signaler_km_manquants(sheets_svc, drive_svc, spreadsheet_id, envoyer_email,
 def lire_commandes_jour(sheets_svc, spreadsheet_id, aujourdhui):
     """Retourne [(ligne, nom_complet, km), ...] des commandes en LIVRAISON
     inscrites pour `aujourdhui` dans l'onglet du mois de `aujourdhui` de
-    LIVRAISON DRIVE 2026 (colonne B = Date au format JJ/MM, colonne C = Nom,
+    LIVRAISON DRIVE (colonne B = Date au format JJ/MM, colonne C = Nom,
     colonne D = Prénom, colonne F = km ; nom_complet = "Nom Prénom", pour la
     recherche cote Shopopop). `ligne` (numero de ligne dans l'onglet) sert a
     cibler la cellule a colorer via marquer_livree(). Utilisé par le
@@ -1095,7 +1095,7 @@ def lire_commandes_jour(sheets_svc, spreadsheet_id, aujourdhui):
     mois = MOIS_FR[aujourdhui.month - 1]
     onglet = _trouver_onglet(sheets_svc, spreadsheet_id, mois)
     if not onglet:
-        print(f"    Onglet '{mois}' introuvable dans LIVRAISON DRIVE 2026.")
+        print(f"    Onglet '{mois}' introuvable dans LIVRAISON DRIVE.")
         return []
     jour_str = aujourdhui.strftime("%d/%m")
     res = sheets_svc.spreadsheets().values().get(
